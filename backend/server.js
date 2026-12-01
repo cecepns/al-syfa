@@ -203,6 +203,11 @@ function errorResponse(res, message = 'Internal Server Error', statusCode = 500,
   });
 }
 
+function normalizeBranchCore(cityName) {
+  if (!cityName || typeof cityName !== 'string') return '';
+  return cityName.replace(/^(kabupaten|kab\.?|kota)\s+/i, '').trim().toLowerCase();
+}
+
 // Authentication Middleware
 function authenticateToken(req, res, next) {
   const authHeader = req.headers['authorization'];
