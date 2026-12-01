@@ -126,24 +126,24 @@ export default function SalesHome() {
         to="/sales/tunjangan"
         className="block bg-gradient-to-r from-teal-700 via-emerald-700 to-emerald-800 rounded-2xl p-3.5 text-white shadow-md shadow-emerald-900/10 mb-3 hover:opacity-95 transition-all border border-emerald-600/30"
       >
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-white/15 backdrop-blur-sm border border-white/20">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+            <div className="p-2 rounded-xl bg-white/15 backdrop-blur-sm border border-white/20 shrink-0">
               <Wallet className="h-5 w-5 text-amber-300" />
             </div>
-            <div>
-              <div className="flex items-center gap-1.5">
-                <span className="text-xs font-bold text-white">Tunjangan Operasional</span>
-                <span className="text-[9px] bg-amber-400 text-slate-900 font-extrabold px-1.5 py-0.5 rounded-full">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-xs font-bold text-white whitespace-nowrap">Tunjangan Operasional</span>
+                <span className="text-[9px] bg-amber-400 text-slate-900 font-extrabold px-1.5 py-0.5 rounded-full whitespace-nowrap shrink-0">
                   Rp 30.000/hari
                 </span>
               </div>
-              <p className="text-[10px] text-emerald-200 mt-0.5">
+              <p className="text-[10px] text-emerald-200 mt-0.5 leading-snug">
                 BBM Rp 20.000 + Sewa Motor Rp 10.000 • {todayAllowance ? 'Tercatat Hari Ini' : 'Cek Status / Klaim'}
               </p>
             </div>
           </div>
-          <span className="text-[10px] bg-white/20 hover:bg-white/30 text-white font-bold px-2 py-1 rounded-lg">
+          <span className="text-[10px] bg-white/20 hover:bg-white/30 text-white font-bold px-2.5 py-1.5 rounded-lg whitespace-nowrap shrink-0">
             Rincian &rarr;
           </span>
         </div>
@@ -154,24 +154,24 @@ export default function SalesHome() {
         to="/sales/target"
         className="block bg-gradient-to-r from-slate-900 via-teal-950 to-slate-900 rounded-2xl p-3.5 text-white shadow-md shadow-slate-950/20 mb-4 hover:opacity-95 transition-all border border-teal-700/30"
       >
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-teal-500/20 border border-teal-400/30">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+            <div className="p-2 rounded-xl bg-teal-500/20 border border-teal-400/30 shrink-0">
               <Target className="h-5 w-5 text-teal-300" />
             </div>
-            <div>
-              <div className="flex items-center gap-1.5">
-                <span className="text-xs font-bold text-white">Target & Pencapaian Sales</span>
-                <span className="text-[9px] bg-teal-400 text-slate-900 font-black px-1.5 py-0.5 rounded-full">
-                  Pack, Dus & Rp
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-xs font-bold text-white whitespace-nowrap">Target &amp; Pencapaian Sales</span>
+                <span className="text-[9px] bg-teal-400 text-slate-900 font-black px-1.5 py-0.5 rounded-full whitespace-nowrap shrink-0">
+                  Pack, Dus &amp; Rp
                 </span>
               </div>
-              <p className="text-[10px] text-teal-200 mt-0.5">
-                Pencapaian mingguan terupdate harian & akumulasi 1 bulan
+              <p className="text-[10px] text-teal-200 mt-0.5 leading-snug">
+                Pencapaian mingguan terupdate harian &amp; akumulasi 1 bulan
               </p>
             </div>
           </div>
-          <span className="text-[10px] bg-white/20 hover:bg-white/30 text-white font-bold px-2 py-1 rounded-lg">
+          <span className="text-[10px] bg-white/20 hover:bg-white/30 text-white font-bold px-2.5 py-1.5 rounded-lg whitespace-nowrap shrink-0">
             Pantau &rarr;
           </span>
         </div>

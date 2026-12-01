@@ -211,9 +211,17 @@ function normalizeBranchCore(cityName) {
 async function getUserBranchCity(reqUser) {
   if (!reqUser || !reqUser.id) return null;
   try {
-    const [rows] = await pool.query('SELECT branch_city FROM users WHERE id = ? LIMIT 1', [reqUser.id]);
+    const [rows] = await pool.query('SELECT branch_city, name, role FROM users WHERE id = ? LIMIT 1', [reqUser.id]);
     const val = rows[0]?.branch_city;
-    return val && String(val).trim() ? String(val).trim() : null;
+    if (val && String(val).trim()) return String(val).trim();
+    // Fallback: jika Admin belum diisi kolom branch_city, gunakan nama akun jika bukan nama generik (misal "MOJOKERTO", "JOMBANG")
+    if (rows[0]?.role === 'admin' && rows[0]?.name) {
+      const n = String(rows[0].name).trim();
+      if (n && !/^(admin|administrator|superadmin|pusat|kantor)$/i.test(n)) {
+        return n;
+      }
+    }
+    return null;
   } catch {
     return null;
   }
