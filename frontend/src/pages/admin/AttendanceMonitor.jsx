@@ -8,11 +8,15 @@ import {
   Plus,
   Users,
   ShieldCheck,
-  Lock
+  Lock,
+  Trash2,
+  MapPin,
+  ExternalLink
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import AdminLayout from '../../components/layout/AdminLayout';
 import Modal from '../../components/common/Modal';
+import ConfirmDialog from '../../components/common/ConfirmDialog';
 import Pagination from '../../components/common/Pagination';
 import SearchInput from '../../components/common/SearchInput';
 import AppSelect from '../../components/common/AppSelect';
@@ -72,6 +76,10 @@ export default function AttendanceMonitor() {
   });
   const [savingSched, setSavingSched] = useState(false);
 
+  // Delete Attendance Confirm (Hanya Admin)
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+
   useEffect(() => {
     fetchAttendances();
   }, [page, limit, search, selectedDate]);
@@ -113,6 +121,19 @@ export default function AttendanceMonitor() {
   const handleOpenPreview = (item) => {
     setPreviewItem(item);
     setPreviewOpen(true);
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    try {
+      await request.del(API_ENDPOINTS.ATTENDANCES.DELETE(deleteTarget.id));
+      toast.success('Catatan absensi berhasil dihapus');
+      setDeleteOpen(false);
+      setDeleteTarget(null);
+      fetchAttendances();
+    } catch (err) {
+      toast.error(err.message || 'Gagal menghapus absensi');
+    }
   };
 
   // --- ADMIN ONLY: Edit existing attendance clock in/out ---
@@ -387,6 +408,18 @@ export default function AttendanceMonitor() {
                           </span>
                         </td>
                         <td className="px-5 py-3.5 text-right whitespace-nowrap space-x-1.5">
+                          {a.clock_in_lat && a.clock_in_lng && (
+                            <a
+                              href={`https://www.google.com/maps?q=${a.clock_in_lat},${a.clock_in_lng}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 text-[11px] font-bold transition-colors"
+                              title="Lihat Lokasi Maps Absen Masuk"
+                            >
+                              <MapPin className="h-3.5 w-3.5" />
+                              <span>Maps</span>
+                            </a>
+                          )}
                           {isAdminOnly && (
                             <button
                               onClick={() => handleOpenEditAtt(a)}
@@ -404,6 +437,18 @@ export default function AttendanceMonitor() {
                             <Eye className="h-3.5 w-3.5" />
                             <span>Bukti Foto</span>
                           </button>
+                          {isAdminOnly && (
+                            <button
+                              onClick={() => {
+                                setDeleteTarget(a);
+                                setDeleteOpen(true);
+                              }}
+                              className="inline-flex items-center gap-1 p-1.5 rounded-lg border border-slate-200 text-slate-500 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                              title="Hapus Absensi (Admin)"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
                         </td>
                       </tr>
                     ))
@@ -559,6 +604,18 @@ export default function AttendanceMonitor() {
                   GPS: {previewItem.clock_in_lat}, {previewItem.clock_in_lng}
                 </p>
                 <p className="text-[10px] text-slate-500 truncate">{previewItem.clock_in_address}</p>
+                {previewItem.clock_in_lat && previewItem.clock_in_lng && (
+                  <a
+                    href={`https://www.google.com/maps?q=${previewItem.clock_in_lat},${previewItem.clock_in_lng}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="mt-2 inline-flex items-center justify-center gap-1 w-full py-1.5 px-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-[10px] transition-colors"
+                  >
+                    <MapPin className="h-3 w-3" />
+                    <span>Buka Google Maps Masuk</span>
+                    <ExternalLink className="h-2.5 w-2.5" />
+                  </a>
+                )}
               </div>
 
               <div className="bg-slate-50 p-3 rounded-xl border border-slate-200">
@@ -587,6 +644,16 @@ export default function AttendanceMonitor() {
                       GPS: {previewItem.clock_out_lat}, {previewItem.clock_out_lng}
                     </p>
                     <p className="text-[10px] text-slate-500 truncate">{previewItem.clock_out_address}</p>
+                    <a
+                      href={`https://www.google.com/maps?q=${previewItem.clock_out_lat},${previewItem.clock_out_lng}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="mt-2 inline-flex items-center justify-center gap-1 w-full py-1.5 px-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-[10px] transition-colors"
+                    >
+                      <MapPin className="h-3 w-3" />
+                      <span>Buka Google Maps Pulang</span>
+                      <ExternalLink className="h-2.5 w-2.5" />
+                    </a>
                   </>
                 )}
               </div>
@@ -865,6 +932,17 @@ export default function AttendanceMonitor() {
           </div>
         </form>
       </Modal>
+
+      <ConfirmDialog
+        isOpen={deleteOpen}
+        onClose={() => {
+          setDeleteOpen(false);
+          setDeleteTarget(null);
+        }}
+        onConfirm={handleConfirmDelete}
+        title="Hapus Data Absensi"
+        message={`Apakah Anda yakin ingin menghapus catatan absensi "${deleteTarget?.sales_name || ''}" tanggal ${deleteTarget?.date ? formatDateID(deleteTarget.date) : ''}?`}
+      />
     </AdminLayout>
   );
 }

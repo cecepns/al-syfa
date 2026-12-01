@@ -13,7 +13,9 @@ import {
   Search,
   Check,
   ChevronRight,
-  AlertCircle
+  AlertCircle,
+  Edit2,
+  Trash2
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import AdminLayout from '../../components/layout/AdminLayout';
@@ -40,6 +42,20 @@ export default function OperationalAllowances() {
   const [payModalOpen, setPayModalOpen] = useState(false);
   const [selectedSalesPay, setSelectedSalesPay] = useState(null);
   const [paying, setPaying] = useState(false);
+
+  // Edit & Delete Daily Allowance Log State
+  const [editModalOpen, setEditModalOpen] = useState(false);
+  const [editingLog, setEditingLog] = useState(null);
+  const [editForm, setEditForm] = useState({
+    date: '',
+    bbm_amount: 20000,
+    motor_rent_amount: 10000,
+    status: 'approved',
+    notes: '',
+  });
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleteOpen, setDeleteOpen] = useState(false);
 
   useEffect(() => {
     fetchSales();
@@ -183,6 +199,54 @@ export default function OperationalAllowances() {
       fetchDaily();
     } catch (err) {
       toast.error(err.message || 'Gagal mengubah status');
+    }
+  };
+
+  const handleOpenEditLog = (item) => {
+    setEditingLog(item);
+    setEditForm({
+      date: item.date ? String(item.date).substring(0, 10) : '',
+      bbm_amount: Number(item.bbm_amount || 0),
+      motor_rent_amount: Number(item.motor_rent_amount || 0),
+      status: item.status || 'approved',
+      notes: item.notes || '',
+    });
+    setEditModalOpen(true);
+  };
+
+  const handleSaveEditLog = async (e) => {
+    e.preventDefault();
+    if (!editingLog) return;
+    setSavingEdit(true);
+    try {
+      await request.put(API_ENDPOINTS.ALLOWANCES.UPDATE(editingLog.id), {
+        date: editForm.date,
+        bbm_amount: Number(editForm.bbm_amount || 0),
+        motor_rent_amount: Number(editForm.motor_rent_amount || 0),
+        status: editForm.status,
+        notes: editForm.notes,
+      });
+      toast.success('Log tunjangan harian berhasil diperbarui!');
+      setEditModalOpen(false);
+      setEditingLog(null);
+      fetchDaily();
+    } catch (err) {
+      toast.error(err.message || 'Gagal memperbarui log tunjangan');
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const handleConfirmDeleteLog = async () => {
+    if (!deleteTarget) return;
+    try {
+      await request.del(API_ENDPOINTS.ALLOWANCES.DELETE(deleteTarget.id));
+      toast.success('Log tunjangan harian berhasil dihapus');
+      setDeleteOpen(false);
+      setDeleteTarget(null);
+      fetchDaily();
+    } catch (err) {
+      toast.error(err.message || 'Gagal menghapus log tunjangan');
     }
   };
 
@@ -456,7 +520,7 @@ export default function OperationalAllowances() {
                           {d.status}
                         </span>
                       </td>
-                      <td className="px-5 py-3.5 text-right space-x-1">
+                      <td className="px-5 py-3.5 text-right whitespace-nowrap space-x-1">
                         {d.status !== 'paid' && (
                           <button
                             type="button"
@@ -466,6 +530,25 @@ export default function OperationalAllowances() {
                             Set Lunas
                           </button>
                         )}
+                        <button
+                          type="button"
+                          onClick={() => handleOpenEditLog(d)}
+                          className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:text-amber-600 hover:bg-amber-50 transition-colors"
+                          title="Edit Log Tunjangan"
+                        >
+                          <Edit2 className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDeleteTarget(d);
+                            setDeleteOpen(true);
+                          }}
+                          className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                          title="Hapus Log Tunjangan"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
                       </td>
                     </tr>
                   ))
@@ -536,6 +619,118 @@ export default function OperationalAllowances() {
           </div>
         )}
       </Modal>
+
+      {/* Edit Daily Allowance Modal */}
+      <Modal
+        isOpen={editModalOpen}
+        onClose={() => {
+          setEditModalOpen(false);
+          setEditingLog(null);
+        }}
+        title={`Edit Log Tunjangan - ${editingLog?.sales_name || ''}`}
+      >
+        {editingLog && (
+          <form onSubmit={handleSaveEditLog} className="space-y-4 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block font-bold text-slate-700 uppercase tracking-wider mb-1">Tanggal *</label>
+                <input
+                  type="date"
+                  required
+                  value={editForm.date}
+                  onChange={(e) => setEditForm({ ...editForm, date: e.target.value })}
+                  className="w-full rounded-xl border border-slate-200 p-2.5 text-slate-800 font-bold"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 uppercase tracking-wider mb-1">Status</label>
+                <AppSelect
+                  value={editForm.status}
+                  onChange={(val) => setEditForm({ ...editForm, status: val })}
+                  options={[
+                    { value: 'pending', label: 'Pending' },
+                    { value: 'approved', label: 'Disetujui (Approved)' },
+                    { value: 'paid', label: 'Sudah Dicairkan (Paid)' },
+                  ]}
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block font-bold text-slate-700 uppercase tracking-wider mb-1">Uang BBM (Rp)</label>
+                <input
+                  type="number"
+                  min={0}
+                  required
+                  value={editForm.bbm_amount}
+                  onChange={(e) => setEditForm({ ...editForm, bbm_amount: Number(e.target.value) })}
+                  className="w-full rounded-xl border border-slate-200 p-2.5 text-slate-800 font-bold"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 uppercase tracking-wider mb-1">Sewa Motor (Rp)</label>
+                <input
+                  type="number"
+                  min={0}
+                  required
+                  value={editForm.motor_rent_amount}
+                  onChange={(e) => setEditForm({ ...editForm, motor_rent_amount: Number(e.target.value) })}
+                  className="w-full rounded-xl border border-slate-200 p-2.5 text-slate-800 font-bold"
+                />
+              </div>
+            </div>
+
+            <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center justify-between">
+              <span className="font-bold text-emerald-900">Total Tunjangan Baru:</span>
+              <span className="font-black text-emerald-700 text-sm">
+                Rp {(Number(editForm.bbm_amount || 0) + Number(editForm.motor_rent_amount || 0)).toLocaleString('id-ID')}
+              </span>
+            </div>
+
+            <div>
+              <label className="block font-bold text-slate-700 uppercase tracking-wider mb-1">Catatan</label>
+              <input
+                type="text"
+                value={editForm.notes}
+                onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })}
+                className="w-full rounded-xl border border-slate-200 p-2.5 text-slate-800"
+              />
+            </div>
+
+            <div className="flex gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setEditModalOpen(false);
+                  setEditingLog(null);
+                }}
+                className="flex-1 py-2.5 rounded-xl border border-slate-200 font-bold text-slate-600 hover:bg-slate-50"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={savingEdit}
+                className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold shadow disabled:opacity-50"
+              >
+                {savingEdit ? 'Menyimpan...' : 'Simpan Perubahan'}
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      <ConfirmDialog
+        isOpen={deleteOpen}
+        onClose={() => {
+          setDeleteOpen(false);
+          setDeleteTarget(null);
+        }}
+        onConfirm={handleConfirmDeleteLog}
+        title="Hapus Log Tunjangan Harian"
+        message={`Hapus catatan tunjangan operasional "${deleteTarget?.sales_name || ''}" tanggal ${deleteTarget?.date ? formatDateID(deleteTarget.date) : ''}?`}
+      />
     </AdminLayout>
   );
 }

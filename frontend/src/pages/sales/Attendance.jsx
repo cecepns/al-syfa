@@ -7,7 +7,8 @@ import {
   AlertTriangle,
   Calendar,
   ShieldAlert,
-  Bell
+  Bell,
+  ExternalLink
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import MobileLayout from '../../components/layout/MobileLayout';
@@ -178,22 +179,32 @@ export default function Attendance() {
       </div>
 
       {/* GPS Location Status */}
-      <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-100 mb-4 flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div className="p-2 bg-emerald-50 text-emerald-600 rounded-xl">
+      <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-100 mb-4 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="p-2 bg-emerald-50 text-emerald-600 rounded-xl shrink-0">
             <MapPin className="h-5 w-5" />
           </div>
-          <div>
+          <div className="min-w-0">
             <p className="text-xs font-bold text-slate-800">Titik GPS Lapangan</p>
-            <p className="text-[11px] text-slate-500 font-mono">
+            <p className="text-[11px] text-slate-500 font-mono truncate">
               {geo.latitude.toFixed(6)}, {geo.longitude.toFixed(6)}
             </p>
-            <p className="text-[10px] text-emerald-600 font-medium">Akurasi GPS: ~{Math.round(geo.accuracy || 10)} meter</p>
+            <div className="flex flex-wrap items-center gap-2 mt-0.5">
+              <p className="text-[10px] text-emerald-600 font-medium">Akurasi GPS: ~{Math.round(geo.accuracy || 10)}m</p>
+              <a
+                href={`https://www.google.com/maps?q=${geo.latitude},${geo.longitude}`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 text-[10px] font-bold text-blue-600 hover:text-blue-700 underline"
+              >
+                <ExternalLink className="h-3 w-3" /> Buka Google Maps
+              </a>
+            </div>
           </div>
         </div>
         <button
           onClick={geo.refresh}
-          className="text-[10px] font-bold text-slate-600 hover:text-emerald-600 bg-slate-50 px-2 py-1 rounded-lg border border-slate-200"
+          className="text-[10px] font-bold text-slate-600 hover:text-emerald-600 bg-slate-50 px-2.5 py-1.5 rounded-lg border border-slate-200 shrink-0"
         >
           Refresh GPS
         </button>
@@ -292,31 +303,61 @@ export default function Attendance() {
           </h4>
           <div className="flex gap-3">
             <div className="flex-1">
-              <p className="text-[10px] text-slate-500 mb-1">Masuk ({attendance.clock_in_time?.substring(0, 5)})</p>
-              <img
-                src={getStorageUrl(attendance.clock_in_image)}
-                alt="Selfie Masuk"
-                className="w-full h-24 object-cover rounded-xl border border-slate-200"
-                onError={(e) => {
-                  e.currentTarget.onerror = null;
-                  e.currentTarget.src = '/logo-transparent.png';
-                }}
-              />
-            </div>
-            {attendance.clock_out_image && (
-              <div className="flex-1">
-                <p className="text-[10px] text-slate-500 mb-1">Pulang ({attendance.clock_out_time?.substring(0, 5)})</p>
+                <p className="text-[10px] text-slate-500 mb-1">Masuk ({attendance.clock_in_time?.substring(0, 5)})</p>
                 <img
-                  src={getStorageUrl(attendance.clock_out_image)}
-                  alt="Selfie Pulang"
+                  src={getStorageUrl(attendance.clock_in_image)}
+                  alt="Selfie Masuk"
                   className="w-full h-24 object-cover rounded-xl border border-slate-200"
                   onError={(e) => {
                     e.currentTarget.onerror = null;
                     e.currentTarget.src = '/logo-transparent.png';
                   }}
                 />
+                {attendance.clock_in_lat && attendance.clock_in_lng && (
+                  <div className="mt-1.5 space-y-0.5">
+                    <p className="text-[9px] font-mono text-slate-500 truncate">
+                      GPS: {Number(attendance.clock_in_lat).toFixed(5)}, {Number(attendance.clock_in_lng).toFixed(5)}
+                    </p>
+                    <a
+                      href={`https://www.google.com/maps?q=${attendance.clock_in_lat},${attendance.clock_in_lng}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 text-[10px] font-bold text-blue-600 hover:underline"
+                    >
+                      <ExternalLink className="h-3 w-3" /> Lihat Google Maps
+                    </a>
+                  </div>
+                )}
               </div>
-            )}
+              {attendance.clock_out_image && (
+                <div className="flex-1">
+                  <p className="text-[10px] text-slate-500 mb-1">Pulang ({attendance.clock_out_time?.substring(0, 5)})</p>
+                  <img
+                    src={getStorageUrl(attendance.clock_out_image)}
+                    alt="Selfie Pulang"
+                    className="w-full h-24 object-cover rounded-xl border border-slate-200"
+                    onError={(e) => {
+                      e.currentTarget.onerror = null;
+                      e.currentTarget.src = '/logo-transparent.png';
+                    }}
+                  />
+                  {attendance.clock_out_lat && attendance.clock_out_lng && (
+                    <div className="mt-1.5 space-y-0.5">
+                      <p className="text-[9px] font-mono text-slate-500 truncate">
+                        GPS: {Number(attendance.clock_out_lat).toFixed(5)}, {Number(attendance.clock_out_lng).toFixed(5)}
+                      </p>
+                      <a
+                        href={`https://www.google.com/maps?q=${attendance.clock_out_lat},${attendance.clock_out_lng}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 text-[10px] font-bold text-blue-600 hover:underline"
+                      >
+                        <ExternalLink className="h-3 w-3" /> Lihat Google Maps
+                      </a>
+                    </div>
+                  )}
+                </div>
+              )}
           </div>
         </div>
       )}

@@ -81,6 +81,7 @@ export const API_ENDPOINTS = {
     CREATE: "/products",
     UPDATE: (id) => `/products/${id}`,
     UPDATE_PRICING: (id) => `/products/${id}/pricing`,
+    CLEAR_STOCK: (id) => `/products/${id}/clear-stock`,
     DELETE: (id) => `/products/${id}`,
   },
 
@@ -113,6 +114,7 @@ export const API_ENDPOINTS = {
     CLOCK_OUT: "/attendances/clock-out",
     ADMIN_UPDATE: (id) => `/attendances/${id}`,
     ADMIN_RECORD: "/attendances/admin-record",
+    DELETE: (id) => `/attendances/${id}`,
   },
 
   PROMOTIONS: {
@@ -127,6 +129,7 @@ export const API_ENDPOINTS = {
     LIST: "/orders",
     DETAIL: (id) => `/orders/${id}`,
     CREATE: "/orders",
+    UPDATE: (id) => `/orders/${id}`,
     UPDATE_STATUS: (id) => `/orders/${id}/status`,
     RETAIL_STATUS: (id) => `/orders/${id}/retail-status`,
     PAYMENT_STATUS: (id) => `/orders/${id}/payment-status`,
@@ -140,6 +143,8 @@ export const API_ENDPOINTS = {
     BATCH: "/targets/batch",
     CITIES: "/targets/cities",
     CREATE_CITY: "/targets/cities",
+    MANAGEMENT_LIST: "/management-targets",
+    MANAGEMENT_UPSERT: "/owner/management-targets",
   },
 
   DEPOSITS: {
@@ -155,6 +160,8 @@ export const API_ENDPOINTS = {
     MONTHLY: "/allowances/monthly",
     CLAIM: "/allowances/claim",
     UPDATE_STATUS: (id) => `/allowances/${id}/status`,
+    UPDATE: (id) => `/allowances/${id}`,
+    DELETE: (id) => `/allowances/${id}`,
     BATCH_PAY: "/allowances/batch-pay",
   },
 
@@ -167,6 +174,10 @@ export const API_ENDPOINTS = {
   DASHBOARD: {
     STATS: "/dashboard/stats",
     SALES_PERFORMANCE: "/reports/sales-performance",
+  },
+
+  SETTINGS: {
+    FEATURE_FLAGS: "/settings/feature-flags",
   },
 
   BRANCHES: {
@@ -188,5 +199,7 @@ export const API_ENDPOINTS = {
     UPDATE_CASH_CAPITAL: "/owner/capital/cash",
     CITY_TARGETS: "/targets/cities",
     CREATE_CITY_TARGET: "/targets/cities",
+    FEATURE_FLAGS: "/owner/feature-flags",
+    MANAGEMENT_TARGETS: "/owner/management-targets",
   },
 };

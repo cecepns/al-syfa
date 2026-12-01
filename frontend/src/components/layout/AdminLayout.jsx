@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard,
@@ -23,43 +23,63 @@ import {
   TrendingUp,
   Building2,
   DollarSign,
-  Target
+  Target,
+  Sliders,
+  Award
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import PWAInstallPrompt from '../common/PWAInstallPrompt';
+import { isFeatureEnabled, syncFeatureFlagsFromServer, SUPERVISOR_BLOCKED_KEYS } from '../../utils/featureFlags';
 
 export default function AdminLayout({ children }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [, setFlagTick] = useState(0);
   const location = useLocation();
   const navigate = useNavigate();
 
   const user = JSON.parse(localStorage.getItem('alsyifa_user') || '{"name":"Admin ALSYFA","role":"admin"}');
   const isOwner = user.role === 'owner';
+  const isSupervisor = user.role === 'supervisor';
 
-  // Admin menu items
-  const adminMenuItems = [
-    { label: 'Dashboard & KPI', path: '/admin', icon: LayoutDashboard },
-    { label: 'Setoran Harian Sales', path: '/admin/deposits', icon: DollarSign },
-    { label: 'Target Mingguan Sales', path: '/admin/targets', icon: Target },
-    { label: 'Live GPS Tracking', path: '/admin/tracking', icon: MapPin },
-    { label: 'Wilayah & Rute Kerja', path: '/admin/routes', icon: Route },
-    { label: 'Persetujuan Pesanan', path: '/admin/orders', icon: ClipboardCheck },
-    { label: 'Tunjangan Operasional', path: '/admin/allowances', icon: Wallet },
-    { label: 'Laporan & Hit Rate', path: '/admin/reports', icon: BarChart3 },
-    { label: 'Sistem Pembukuan & Kas', path: '/admin/accounting', icon: BookOpenCheck },
-    { label: 'Database Toko / Outlet', path: '/admin/customers', icon: Store },
-    { label: 'Katalog Produk Snack', path: '/admin/products', icon: Package },
-    { label: 'Stok Kendaraan (Van)', path: '/admin/van-stocks', icon: Truck },
-    { label: 'Agenda Promo Bulanan', path: '/admin/promotions', icon: Sparkles },
-    { label: 'Monitoring Absensi', path: '/admin/attendance', icon: UserCheck },
-    { label: 'Manajemen User & Sales', path: '/admin/users', icon: Users },
+  useEffect(() => {
+    syncFeatureFlagsFromServer().then(() => setFlagTick((t) => t + 1));
+  }, []);
+
+  // Admin & Supervisor menu items with featureKey for dynamic filtering
+  const allAdminMenuItems = [
+    { label: 'Dashboard & KPI', path: '/admin', icon: LayoutDashboard, featureKey: 'dashboard' },
+    { label: 'Target Bulanan Owner', path: '/admin/management-targets', icon: Award, featureKey: 'targets' },
+    { label: 'Setoran Harian Sales', path: '/admin/deposits', icon: DollarSign, featureKey: 'deposits' },
+    { label: 'Target Mingguan Sales', path: '/admin/targets', icon: Target, featureKey: 'targets' },
+    { label: 'Live GPS Tracking', path: '/admin/tracking', icon: MapPin, featureKey: 'tracking' },
+    { label: 'Wilayah & Rute Kerja', path: '/admin/routes', icon: Route, featureKey: 'routes' },
+    { label: 'Persetujuan Pesanan', path: '/admin/orders', icon: ClipboardCheck, featureKey: 'orders' },
+    { label: 'Tunjangan Operasional', path: '/admin/allowances', icon: Wallet, featureKey: 'allowances' },
+    { label: 'Laporan & Hit Rate', path: '/admin/reports', icon: BarChart3, featureKey: 'reports' },
+    { label: 'Sistem Pembukuan & Kas', path: '/admin/accounting', icon: BookOpenCheck, featureKey: 'accounting' },
+    { label: 'Database Toko / Outlet', path: '/admin/customers', icon: Store, featureKey: 'customers' },
+    { label: 'Katalog Produk Snack', path: '/admin/products', icon: Package, featureKey: 'products' },
+    { label: 'Stok Kendaraan (Van)', path: '/admin/van-stocks', icon: Truck, featureKey: 'van_stocks' },
+    { label: 'Agenda Promo Bulanan', path: '/admin/promotions', icon: Sparkles, featureKey: 'promotions' },
+    { label: 'Monitoring Absensi', path: '/admin/attendance', icon: UserCheck, featureKey: 'attendance' },
+    { label: 'Manajemen User & Sales', path: '/admin/users', icon: Users, featureKey: 'users' },
   ];
+
+  const adminMenuItems = allAdminMenuItems.filter((item) => {
+    if (isSupervisor) {
+      if (SUPERVISOR_BLOCKED_KEYS.has(item.featureKey)) return false;
+      return isFeatureEnabled('supervisor', item.featureKey);
+    }
+    return isFeatureEnabled('admin', item.featureKey);
+  });
 
   // Owner specific menu items (Sesuai Request Client)
   const ownerMenuItems = [
     { label: 'Dashboard & Modal HPP', path: '/owner', icon: LayoutDashboard },
     { label: 'Laba Cabang & Kota', path: '/owner/cabang', icon: Building2 },
     { label: 'Target Bulanan Kota', path: '/owner/target-kota', icon: Target },
+    { label: 'Target SPV & Admin', path: '/owner/target-manajemen', icon: Award },
+    { label: 'Kontrol Fitur Akun', path: '/owner/fitur', icon: Sliders },
     { label: 'Grafik Pertumbuhan', path: '/owner/pertumbuhan', icon: BarChart3 },
     { label: 'Manajemen Users', path: '/owner/users', icon: Users },
   ];

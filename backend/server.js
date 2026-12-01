@@ -1377,6 +1377,13 @@ app.get('/api/routes', authenticateToken, async (req, res) => {
     let whereClause = 'WHERE (r.district_name LIKE ? OR r.village_names LIKE ? OR u.name LIKE ? OR IFNULL(r.regency_name, "") LIKE ? OR IFNULL(r.province_name, "") LIKE ?)';
     let params = [search, search, search, search, search];
 
+    const branchScope = await getAdminBranchScope(req.user);
+    if (branchScope) {
+      const brCond = buildSalesBranchCondition('u', branchScope);
+      whereClause += ` AND (LOWER(IFNULL(r.regency_name, '')) LIKE ? ${brCond.sql.replace(/^ AND /, ' OR ')})`;
+      params.push(branchScope.likePattern, ...brCond.params);
+    }
+
     if (salesId) {
       whereClause += ' AND r.sales_id = ?';
       params.push(salesId);
@@ -1782,6 +1789,24 @@ app.put('/api/products/:id', authenticateToken, async (req, res) => {
   }
 });
 
+// PUT /api/products/:id/clear-stock (Hapus / Kosongkan Stok Gudang Produk)
+app.put('/api/products/:id/clear-stock', authenticateToken, async (req, res) => {
+  try {
+    if (req.user.role !== 'admin' && req.user.role !== 'owner') {
+      return errorResponse(res, 'Hanya Admin atau Owner yang dapat menghapus stok gudang', 403);
+    }
+    const { id } = req.params;
+    const [existing] = await pool.query('SELECT id, name FROM products WHERE id = ?', [id]);
+    if (existing.length === 0) {
+      return errorResponse(res, 'Produk tidak ditemukan', 404);
+    }
+    await pool.query('UPDATE products SET warehouse_stock = 0, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [id]);
+    return successResponse(res, { id: parseInt(id), warehouse_stock: 0 }, null, `Stok gudang produk "${existing[0].name}" berhasil dikosongkan`);
+  } catch (err) {
+    return errorResponse(res, err.message, 500);
+  }
+});
+
 // DELETE /api/products/:id
 app.delete('/api/products/:id', authenticateToken, async (req, res) => {
   try {
@@ -1809,6 +1834,13 @@ app.get('/api/van-stocks', authenticateToken, async (req, res) => {
 
     let whereClause = 'WHERE (p.name LIKE ? OR p.code LIKE ? OR u.name LIKE ?)';
     let params = [search, search, search];
+
+    const branchScope = await getAdminBranchScope(req.user);
+    if (branchScope) {
+      const brCond = buildSalesBranchCondition('u', branchScope);
+      whereClause += brCond.sql;
+      params.push(...brCond.params);
+    }
 
     if (salesId) {
       whereClause += ' AND vs.sales_id = ?';
@@ -2227,20 +2259,39 @@ app.post('/api/van-stocks/return', authenticateToken, async (req, res) => {
     const { sales_id, product_id, qty, notes } = req.body;
     const stockDate = req.body.date || new Date().toISOString().split('T')[0];
 
-    const [existing] = await connection.query(
+    let [existing] = await connection.query(
       'SELECT id, current_stock FROM van_stocks WHERE sales_id = ? AND product_id = ? AND stock_date = ?',
       [sales_id, product_id, stockDate]
     );
+    if (existing.length === 0) {
+      [existing] = await connection.query(
+        'SELECT id, current_stock FROM van_stocks WHERE sales_id = ? AND product_id = ? AND current_stock > 0 ORDER BY stock_date DESC LIMIT 1',
+        [sales_id, product_id]
+      );
+    }
 
     if (existing.length === 0 || existing[0].current_stock < qty) {
+      await connection.rollback();
       return errorResponse(res, 'Sisa stok kendaraan tidak mencukupi untuk dikembalikan', 400);
     }
 
     // Return to warehouse
     await connection.query('UPDATE products SET warehouse_stock = warehouse_stock + ? WHERE id = ?', [qty, product_id]);
 
-    // Deduct from van stock
-    await connection.query('UPDATE van_stocks SET current_stock = current_stock - ? WHERE id = ?', [qty, existing[0].id]);
+    // Jika semua sisa stok dikembalikan (menjadi 0), reset stok_awal = 0, terjual = 0, sisa_fisik = 0
+    // agar hari berikutnya mulai dari 0 (bukan akumulasi)
+    const remainingAfterReturn = Math.max(0, parseInt(existing[0].current_stock) - parseInt(qty));
+    if (remainingAfterReturn === 0) {
+      await connection.query(
+        'UPDATE van_stocks SET initial_stock = 0, sold_stock = 0, current_stock = 0 WHERE id = ?',
+        [existing[0].id]
+      );
+    } else {
+      await connection.query(
+        'UPDATE van_stocks SET current_stock = current_stock - ? WHERE id = ?',
+        [qty, existing[0].id]
+      );
+    }
 
     // Log transaction
     await connection.query(
@@ -2458,9 +2509,19 @@ app.get('/api/attendances', authenticateToken, async (req, res) => {
     let whereClause = 'WHERE (u.name LIKE ? OR a.clock_in_address LIKE ? OR a.clock_out_address LIKE ?)';
     let params = [search, search, search];
 
-    if (salesId) {
+    if (req.user.role === 'sales') {
       whereClause += ' AND a.sales_id = ?';
-      params.push(salesId);
+      params.push(req.user.id);
+    } else {
+      const branchScope = await getAdminBranchScope(req.user);
+      if (branchScope) {
+        whereClause += ' AND LOWER(IFNULL(u.branch_city, "")) LIKE ?';
+        params.push(branchScope.likePattern);
+      }
+      if (salesId) {
+        whereClause += ' AND a.sales_id = ?';
+        params.push(salesId);
+      }
     }
     if (date) {
       whereClause += ' AND a.date = ?';
@@ -2693,6 +2754,24 @@ app.put('/api/attendances/:id', authenticateToken, async (req, res) => {
   }
 });
 
+// DELETE /api/attendances/:id (KHUSUS ADMIN: Hapus Data Absensi Sales)
+app.delete('/api/attendances/:id', authenticateToken, async (req, res) => {
+  try {
+    if (req.user.role !== 'admin' && req.user.role !== 'owner') {
+      return errorResponse(res, 'Hanya akun Admin atau Owner yang dapat menghapus catatan absensi', 403);
+    }
+    const { id } = req.params;
+    const [existing] = await pool.query('SELECT id FROM attendances WHERE id = ?', [id]);
+    if (existing.length === 0) {
+      return errorResponse(res, 'Data absensi tidak ditemukan', 404);
+    }
+    await pool.query('DELETE FROM attendances WHERE id = ?', [id]);
+    return successResponse(res, { id: parseInt(id) }, null, 'Catatan absensi berhasil dihapus');
+  } catch (err) {
+    return errorResponse(res, err.message, 500);
+  }
+});
+
 // POST /api/attendances/admin-record (KHUSUS ADMIN: Input / Atur Absen Manual Sales)
 app.post('/api/attendances/admin-record', authenticateToken, async (req, res) => {
   try {
@@ -2839,13 +2918,27 @@ app.get('/api/orders', authenticateToken, async (req, res) => {
     let whereClause = 'WHERE (o.invoice_number LIKE ? OR c.name LIKE ? OR u.name LIKE ?)';
     let params = [search, search, search];
 
+    if (req.user.role === 'sales') {
+      whereClause += ' AND o.sales_id = ?';
+      params.push(req.user.id);
+    } else {
+      const branchScope = await getAdminBranchScope(req.user);
+      if (branchScope) {
+        whereClause += ` AND (
+          LOWER(IFNULL(u.branch_city, '')) LIKE ?
+          OR LOWER(IFNULL(c.regency_name, '')) LIKE ?
+        )`;
+        params.push(branchScope.likePattern, branchScope.likePattern);
+      }
+      if (salesId) {
+        whereClause += ' AND o.sales_id = ?';
+        params.push(salesId);
+      }
+    }
+
     if (status) {
       whereClause += ' AND o.status = ?';
       params.push(status);
-    }
-    if (salesId) {
-      whereClause += ' AND o.sales_id = ?';
-      params.push(salesId);
     }
     if (customerId) {
       whereClause += ' AND o.customer_id = ?';
@@ -3279,6 +3372,220 @@ app.put('/api/orders/:id/retail-status', authenticateToken, async (req, res) => 
   }
 });
 
+// PUT /api/orders/:id (Edit kesalahan input order oleh Sales atau Admin)
+app.put('/api/orders/:id', authenticateToken, async (req, res) => {
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const { id } = req.params;
+    const { customer_id, items, payment_method, due_date, notes, promo_id } = req.body;
+
+    const [existingOrders] = await connection.query('SELECT * FROM orders WHERE id = ?', [id]);
+    if (existingOrders.length === 0) {
+      await connection.rollback();
+      return errorResponse(res, 'Pesanan tidak ditemukan', 404);
+    }
+    const order = existingOrders[0];
+
+    // Cek hak akses: sales hanya bisa edit order miliknya sendiri
+    if (req.user.role === 'sales' && Number(order.sales_id) !== Number(req.user.id)) {
+      await connection.rollback();
+      return errorResponse(res, 'Anda hanya dapat mengubah pesanan milik Anda sendiri', 403);
+    }
+
+    if (order.status === 'cancelled' || order.status === 'rejected') {
+      await connection.rollback();
+      return errorResponse(res, 'Pesanan yang sudah dibatalkan atau ditolak tidak dapat diubah', 400);
+    }
+
+    const orderDateStr = typeof order.order_date === 'string' ? order.order_date.substring(0, 10) : new Date(order.order_date).toISOString().substring(0, 10);
+    const newCustomerId = customer_id ? parseInt(customer_id) : order.customer_id;
+    const newMethod = payment_method || order.payment_method;
+    const newDueDate = due_date !== undefined ? due_date : order.due_date;
+    const newNotes = notes !== undefined ? notes : order.notes;
+
+    // 1. Ambil order_items lama untuk mengembalikan stok van
+    const [oldItems] = await connection.query('SELECT * FROM order_items WHERE order_id = ?', [id]);
+    for (const oldIt of oldItems) {
+      await connection.query(
+        'UPDATE van_stocks SET sold_stock = GREATEST(0, sold_stock - ?), current_stock = current_stock + ? WHERE sales_id = ? AND product_id = ? AND stock_date = ?',
+        [oldIt.qty, oldIt.qty, order.sales_id, oldIt.product_id, orderDateStr]
+      );
+    }
+
+    // 2. Jika ada item baru, validasi & hitung ulang subtotal
+    let newItemsList = items;
+    if (!newItemsList || !Array.isArray(newItemsList) || newItemsList.length === 0) {
+      newItemsList = oldItems;
+    }
+
+    let subtotal = 0;
+    const validatedItems = [];
+    for (const item of newItemsList) {
+      const pid = item.product_id;
+      const [prodRows] = await connection.query('SELECT id, name, price, cost_price, unit FROM products WHERE id = ?', [pid]);
+      if (prodRows.length === 0) {
+        throw new Error(`Produk dengan ID ${pid} tidak ditemukan`);
+      }
+      const p = prodRows[0];
+      const qty = parseInt(item.qty) || 1;
+      const unitPrice = parseFloat(item.price || p.price);
+      const discountPct = parseFloat(item.discount_percent || 0);
+      const lineTotal = (qty * unitPrice) * (1 - discountPct / 100);
+
+      subtotal += lineTotal;
+      validatedItems.push({
+        product_id: p.id,
+        product_name: p.name,
+        unit: p.unit,
+        price: unitPrice,
+        cost_price: p.cost_price,
+        qty,
+        discount_percent: discountPct,
+        total_price: lineTotal
+      });
+    }
+
+    // Hitung diskon promo jika ada
+    let discountAmount = 0;
+    const effectivePromoId = promo_id !== undefined ? promo_id : order.promo_id;
+    if (effectivePromoId) {
+      const [promoRows] = await connection.query('SELECT * FROM promotions WHERE id = ?', [effectivePromoId]);
+      if (promoRows.length > 0) {
+        const promo = promoRows[0];
+        if (subtotal >= promo.min_order_amount) {
+          discountAmount = promo.discount_type === 'percentage'
+            ? (subtotal * promo.discount_value) / 100
+            : promo.discount_value;
+        }
+      }
+    }
+
+    const grandTotal = Math.max(0, subtotal - discountAmount);
+    let paymentStatus = order.payment_status;
+    let paidAmount = parseFloat(order.paid_amount || 0);
+
+    if (newMethod === 'tunai') {
+      paymentStatus = 'lunas';
+      paidAmount = grandTotal;
+    } else {
+      paymentStatus = paidAmount >= grandTotal ? 'lunas' : (paidAmount > 0 ? 'sebagian' : 'belum_lunas');
+    }
+
+    // 3. Update header order
+    await connection.query(
+      `UPDATE orders SET
+        customer_id = ?, promo_id = ?, subtotal = ?, discount_amount = ?,
+        grand_total = ?, payment_method = ?, payment_status = ?, paid_amount = ?,
+        due_date = ?, notes = ?, updated_at = CURRENT_TIMESTAMP
+       WHERE id = ?`,
+      [newCustomerId, effectivePromoId || null, subtotal, discountAmount, grandTotal, newMethod, paymentStatus, paidAmount, newDueDate || null, newNotes, id]
+    );
+
+    // 4. Hapus order_items lama dan insert yang baru
+    await connection.query('DELETE FROM order_items WHERE order_id = ?', [id]);
+    for (const vIt of validatedItems) {
+      await connection.query(
+        `INSERT INTO order_items (order_id, product_id, product_name, unit, price, cost_price, qty, discount_percent, total_price)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [id, vIt.product_id, vIt.product_name, vIt.unit, vIt.price, vIt.cost_price, vIt.qty, vIt.discount_percent, vIt.total_price]
+      );
+
+      // Potong van stock baru
+      const [vsRows] = await connection.query(
+        'SELECT id FROM van_stocks WHERE sales_id = ? AND product_id = ? AND stock_date = ?',
+        [order.sales_id, vIt.product_id, orderDateStr]
+      );
+      if (vsRows.length > 0) {
+        await connection.query(
+          'UPDATE van_stocks SET sold_stock = sold_stock + ?, current_stock = current_stock - ? WHERE id = ?',
+          [vIt.qty, vIt.qty, vsRows[0].id]
+        );
+      }
+    }
+
+    // 5. Sesuaikan saldo piutang pelanggan jika tempo
+    const oldRemaining = parseFloat(order.grand_total) - parseFloat(order.paid_amount || 0);
+    const newRemaining = grandTotal - paidAmount;
+    const deltaBalance = newRemaining - oldRemaining;
+    if (deltaBalance !== 0) {
+      await connection.query(
+        'UPDATE customers SET current_balance = GREATEST(0, current_balance + ?) WHERE id = ?',
+        [deltaBalance, newCustomerId]
+      );
+    }
+
+    await connection.commit();
+    return successResponse(res, { id: parseInt(id), grand_total: grandTotal, invoice_number: order.invoice_number }, null, 'Pesanan berhasil diperbarui');
+  } catch (err) {
+    await connection.rollback();
+    return errorResponse(res, err.message, 500);
+  } finally {
+    connection.release();
+  }
+});
+
+// DELETE /api/orders/:id (Hapus kesalahan input order oleh Sales atau Admin & kembalikan stok)
+app.delete('/api/orders/:id', authenticateToken, async (req, res) => {
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const { id } = req.params;
+
+    const [orders] = await connection.query('SELECT * FROM orders WHERE id = ?', [id]);
+    if (orders.length === 0) {
+      await connection.rollback();
+      return errorResponse(res, 'Pesanan tidak ditemukan', 404);
+    }
+    const order = orders[0];
+
+    // Hak akses: sales hanya bisa hapus order miliknya sendiri
+    if (req.user.role === 'sales' && Number(order.sales_id) !== Number(req.user.id)) {
+      await connection.rollback();
+      return errorResponse(res, 'Anda hanya dapat menghapus pesanan milik Anda sendiri', 403);
+    }
+
+    const orderDateStr = typeof order.order_date === 'string' ? order.order_date.substring(0, 10) : new Date(order.order_date).toISOString().substring(0, 10);
+
+    // 1. Ambil order_items untuk mengembalikan stok van kendaraan
+    const [items] = await connection.query('SELECT * FROM order_items WHERE order_id = ?', [id]);
+    for (const it of items) {
+      await connection.query(
+        'UPDATE van_stocks SET sold_stock = GREATEST(0, sold_stock - ?), current_stock = current_stock + ? WHERE sales_id = ? AND product_id = ? AND stock_date = ?',
+        [it.qty, it.qty, order.sales_id, it.product_id, orderDateStr]
+      );
+      await connection.query(
+        'INSERT INTO van_stock_logs (sales_id, product_id, type, qty, notes) VALUES (?, ?, "adjustment", ?, ?)',
+        [order.sales_id, it.product_id, it.qty, `Pengembalian stok pembatalan order ${order.invoice_number}`]
+      );
+    }
+
+    // 2. Kembalikan saldo piutang jika tempo
+    const remainingBalance = parseFloat(order.grand_total) - parseFloat(order.paid_amount || 0);
+    if (remainingBalance > 0) {
+      await connection.query(
+        'UPDATE customers SET current_balance = GREATEST(0, current_balance - ?) WHERE id = ?',
+        [remainingBalance, order.customer_id]
+      );
+    }
+
+    // 3. Hapus pembayaran terkait
+    await connection.query('DELETE FROM payments WHERE order_id = ?', [id]);
+
+    // 4. Hapus item dan pesanan
+    await connection.query('DELETE FROM order_items WHERE order_id = ?', [id]);
+    await connection.query('DELETE FROM orders WHERE id = ?', [id]);
+
+    await connection.commit();
+    return successResponse(res, { id: parseInt(id), invoice_number: order.invoice_number }, null, `Pesanan ${order.invoice_number} berhasil dihapus & stok kendaraan dikembalikan`);
+  } catch (err) {
+    await connection.rollback();
+    return errorResponse(res, err.message, 500);
+  } finally {
+    connection.release();
+  }
+});
+
 // ========================================================
 // 12B. OPERATIONAL ALLOWANCES (Tunjangan Operasional Sales Rp 30.000 / Hari)
 // BBM Rp 20.000 + Sewa Motor Rp 10.000
@@ -3301,6 +3608,15 @@ app.get('/api/allowances/daily', authenticateToken, async (req, res) => {
 
     let whereClause = 'WHERE 1=1';
     let params = [];
+
+    if (req.user.role !== 'sales') {
+      const branchScope = await getAdminBranchScope(req.user);
+      if (branchScope) {
+        const brCond = buildSalesBranchCondition('u', branchScope);
+        whereClause += brCond.sql;
+        params.push(...brCond.params);
+      }
+    }
 
     if (salesId) {
       whereClause += ' AND oa.sales_id = ?';
@@ -3378,6 +3694,8 @@ app.get('/api/allowances/daily', authenticateToken, async (req, res) => {
 app.get('/api/allowances/monthly', authenticateToken, async (req, res) => {
   try {
     const month = req.query.month || new Date().toISOString().substring(0, 7);
+    const branchScope = await getAdminBranchScope(req.user);
+    const brCond = buildSalesBranchCondition('u', branchScope);
 
     const [rows] = await pool.query(
       `SELECT 
@@ -3399,10 +3717,10 @@ app.get('/api/allowances/monthly', authenticateToken, async (req, res) => {
         SUM(CASE WHEN oa.id IS NOT NULL AND oa.status != 'paid' THEN 1 ELSE 0 END) as pending_count
        FROM users u
        LEFT JOIN operational_allowances oa ON u.id = oa.sales_id AND DATE_FORMAT(oa.date, '%Y-%m') = ?
-       WHERE u.role = 'sales' AND u.is_active = 1
+       WHERE u.role = 'sales' AND u.is_active = 1 ${brCond.sql}
        GROUP BY u.id, u.name, u.phone, u.vehicle_type, u.vehicle_number
        ORDER BY total_amount DESC`,
-      [month, month]
+      [month, month, ...brCond.params]
     );
 
     const formattedRows = rows.map(r => ({
@@ -3464,10 +3782,14 @@ app.post('/api/allowances/claim', authenticateToken, async (req, res) => {
   try {
     const salesId = req.user.id;
     const today = new Date().toISOString().split('T')[0];
-    const { notes } = req.body;
+    const { bbm_amount, motor_rent_amount, notes } = req.body;
+
+    const bbm = bbm_amount !== undefined && !isNaN(bbm_amount) ? Math.max(0, parseFloat(bbm_amount)) : 20000;
+    const motor = motor_rent_amount !== undefined && !isNaN(motor_rent_amount) ? Math.max(0, parseFloat(motor_rent_amount)) : 10000;
+    const totalAmount = bbm + motor;
 
     const [existing] = await pool.query(
-      'SELECT id, status FROM operational_allowances WHERE sales_id = ? AND date = ?',
+      'SELECT id, status, total_amount FROM operational_allowances WHERE sales_id = ? AND date = ?',
       [salesId, today]
     );
 
@@ -3477,22 +3799,76 @@ app.post('/api/allowances/claim', authenticateToken, async (req, res) => {
 
     const [result] = await pool.query(
       `INSERT INTO operational_allowances (sales_id, date, bbm_amount, motor_rent_amount, total_amount, status, notes)
-       VALUES (?, ?, 20000.00, 10000.00, 30000.00, 'approved', ?)`,
-      [salesId, today, notes || 'Klaim tunjangan operasional harian sales']
+       VALUES (?, ?, ?, ?, ?, 'approved', ?)`,
+      [salesId, today, bbm, motor, totalAmount, notes || 'Klaim tunjangan operasional harian sales']
     );
 
     return successResponse(res, {
       id: result.insertId,
       date: today,
-      bbm_amount: 20000,
-      motor_rent_amount: 10000,
-      total_amount: 30000,
+      bbm_amount: bbm,
+      motor_rent_amount: motor,
+      total_amount: totalAmount,
       status: 'approved'
-    }, null, 'Tunjangan operasional harian sebesar Rp 30.000 berhasil dicatat');
+    }, null, `Tunjangan operasional harian sebesar Rp ${totalAmount.toLocaleString('id-ID')} berhasil dicatat`);
   } catch (err) {
     return errorResponse(res, err.message, 500);
   }
 });
+
+// PUT /api/allowances/:id & /api/allowances/daily/:id (Edit log harian tunjangan oleh Admin)
+const handleUpdateAllowanceLog = async (req, res) => {
+  try {
+    if (req.user.role !== 'admin' && req.user.role !== 'owner') {
+      return errorResponse(res, 'Hanya Admin atau Owner yang dapat mengubah log tunjangan', 403);
+    }
+    const { id } = req.params;
+    const { date, bbm_amount, motor_rent_amount, status, notes } = req.body;
+    const [existingRows] = await pool.query('SELECT * FROM operational_allowances WHERE id = ?', [id]);
+    if (existingRows.length === 0) {
+      return errorResponse(res, 'Log tunjangan tidak ditemukan', 404);
+    }
+    const ex = existingRows[0];
+    const newBbm = bbm_amount !== undefined ? Math.max(0, parseFloat(bbm_amount)) : parseFloat(ex.bbm_amount || 0);
+    const newMotor = motor_rent_amount !== undefined ? Math.max(0, parseFloat(motor_rent_amount)) : parseFloat(ex.motor_rent_amount || 0);
+    const newTotal = newBbm + newMotor;
+    const newStatus = status || ex.status;
+    const newDate = date || (typeof ex.date === 'string' ? ex.date.substring(0, 10) : new Date(ex.date).toISOString().substring(0, 10));
+    const paidDate = newStatus === 'paid' ? (ex.paid_date || new Date().toISOString().split('T')[0]) : null;
+
+    await pool.query(
+      `UPDATE operational_allowances
+       SET date = ?, bbm_amount = ?, motor_rent_amount = ?, total_amount = ?, status = ?, paid_date = ?, notes = ?, updated_at = CURRENT_TIMESTAMP
+       WHERE id = ?`,
+      [newDate, newBbm, newMotor, newTotal, newStatus, paidDate, notes !== undefined ? notes : ex.notes, id]
+    );
+    return successResponse(res, { id: parseInt(id), total_amount: newTotal, status: newStatus }, null, 'Log tunjangan harian berhasil diperbarui');
+  } catch (err) {
+    return errorResponse(res, err.message, 500);
+  }
+};
+app.put('/api/allowances/:id', authenticateToken, handleUpdateAllowanceLog);
+app.put('/api/allowances/daily/:id', authenticateToken, handleUpdateAllowanceLog);
+
+// DELETE /api/allowances/:id & /api/allowances/daily/:id (Hapus log harian tunjangan oleh Admin)
+const handleDeleteAllowanceLog = async (req, res) => {
+  try {
+    if (req.user.role !== 'admin' && req.user.role !== 'owner') {
+      return errorResponse(res, 'Hanya Admin atau Owner yang dapat menghapus log tunjangan', 403);
+    }
+    const { id } = req.params;
+    const [existingRows] = await pool.query('SELECT id FROM operational_allowances WHERE id = ?', [id]);
+    if (existingRows.length === 0) {
+      return errorResponse(res, 'Log tunjangan tidak ditemukan', 404);
+    }
+    await pool.query('DELETE FROM operational_allowances WHERE id = ?', [id]);
+    return successResponse(res, { id: parseInt(id) }, null, 'Log tunjangan harian berhasil dihapus');
+  } catch (err) {
+    return errorResponse(res, err.message, 500);
+  }
+};
+app.delete('/api/allowances/:id', authenticateToken, handleDeleteAllowanceLog);
+app.delete('/api/allowances/daily/:id', authenticateToken, handleDeleteAllowanceLog);
 
 // PUT /api/allowances/:id/status
 app.put('/api/allowances/:id/status', authenticateToken, async (req, res) => {
@@ -3551,17 +3927,40 @@ app.get('/api/payments', authenticateToken, async (req, res) => {
     const search = req.query.search ? `%${req.query.search}%` : '%';
     const method = req.query.payment_method || null;
     const date = req.query.date || null;
+    const startDate = req.query.start_date || null;
+    const endDate = req.query.end_date || null;
+    const salesId = req.query.sales_id || null;
 
     let whereClause = 'WHERE (p.payment_number LIKE ? OR o.invoice_number LIKE ? OR c.name LIKE ? OR u.name LIKE ?)';
     let params = [search, search, search, search];
+
+    const branchScope = await getAdminBranchScope(req.user);
+    if (branchScope) {
+      whereClause += ` AND (LOWER(IFNULL(u.branch_city, '')) LIKE ? OR LOWER(IFNULL(c.regency_name, '')) LIKE ?)`;
+      params.push(branchScope.likePattern, branchScope.likePattern);
+    }
 
     if (method) {
       whereClause += ' AND p.payment_method = ?';
       params.push(method);
     }
+    if (salesId) {
+      whereClause += ' AND p.sales_id = ?';
+      params.push(salesId);
+    }
     if (date) {
       whereClause += ' AND p.payment_date = ?';
       params.push(date);
+    }
+    if (startDate && endDate) {
+      whereClause += ' AND p.payment_date BETWEEN ? AND ?';
+      params.push(startDate, endDate);
+    } else if (startDate) {
+      whereClause += ' AND p.payment_date >= ?';
+      params.push(startDate);
+    } else if (endDate) {
+      whereClause += ' AND p.payment_date <= ?';
+      params.push(endDate);
     }
 
     const [countResult] = await pool.query(
@@ -3659,17 +4058,65 @@ app.post('/api/payments', authenticateToken, async (req, res) => {
 app.get('/api/accounting/summary', authenticateToken, async (req, res) => {
   try {
     const today = new Date().toISOString().split('T')[0];
+    const branchScope = await getAdminBranchScope(req.user);
+
+    let ordCond = '';
+    let ordParams = [];
+    let payCond = '';
+    let payParams = [];
+    let custCond = '';
+    let custParams = [];
+    if (branchScope) {
+      ordCond = ` AND (LOWER(IFNULL(u.branch_city, '')) LIKE ? OR LOWER(IFNULL(c.regency_name, '')) LIKE ?)`;
+      ordParams = [branchScope.likePattern, branchScope.likePattern];
+      payCond = ` AND (LOWER(IFNULL(u.branch_city, '')) LIKE ? OR LOWER(IFNULL(c.regency_name, '')) LIKE ?)`;
+      payParams = [branchScope.likePattern, branchScope.likePattern];
+      const custBr = buildCustomerBranchCondition('c', branchScope);
+      custCond = ` WHERE 1=1 ${custBr.sql}`;
+      custParams = custBr.params;
+    }
 
     // Total sales revenue
-    const [revResult] = await pool.query('SELECT IFNULL(SUM(grand_total), 0) as total_revenue FROM orders WHERE status != "cancelled"');
+    const [revResult] = await pool.query(
+      `SELECT IFNULL(SUM(o.grand_total), 0) as total_revenue
+       FROM orders o
+       JOIN customers c ON o.customer_id = c.id
+       JOIN users u ON o.sales_id = u.id
+       WHERE o.status != "cancelled" AND o.status != "rejected" ${ordCond}`,
+      ordParams
+    );
     // Cash payments today
-    const [cashTodayResult] = await pool.query('SELECT IFNULL(SUM(amount), 0) as cash_today FROM payments WHERE payment_date = ? AND payment_method = "tunai"', [today]);
+    const [cashTodayResult] = await pool.query(
+      `SELECT IFNULL(SUM(p.amount), 0) as cash_today
+       FROM payments p
+       JOIN customers c ON p.customer_id = c.id
+       JOIN users u ON p.sales_id = u.id
+       WHERE p.payment_date = ? AND p.payment_method = "tunai" ${payCond}`,
+      [today, ...payParams]
+    );
     // Transfer payments today
-    const [transferTodayResult] = await pool.query('SELECT IFNULL(SUM(amount), 0) as transfer_today FROM payments WHERE payment_date = ? AND payment_method = "transfer"', [today]);
+    const [transferTodayResult] = await pool.query(
+      `SELECT IFNULL(SUM(p.amount), 0) as transfer_today
+       FROM payments p
+       JOIN customers c ON p.customer_id = c.id
+       JOIN users u ON p.sales_id = u.id
+       WHERE p.payment_date = ? AND p.payment_method = "transfer" ${payCond}`,
+      [today, ...payParams]
+    );
     // Total Outstanding Receivables (Piutang)
-    const [piutangResult] = await pool.query('SELECT IFNULL(SUM(current_balance), 0) as total_piutang FROM customers');
+    const [piutangResult] = await pool.query(
+      `SELECT IFNULL(SUM(c.current_balance), 0) as total_piutang FROM customers c ${custCond}`,
+      custParams
+    );
     // Outstanding count
-    const [overdueCount] = await pool.query('SELECT COUNT(*) as count FROM orders WHERE payment_status != "lunas" AND due_date < CURRENT_DATE()');
+    const [overdueCount] = await pool.query(
+      `SELECT COUNT(*) as count
+       FROM orders o
+       JOIN customers c ON o.customer_id = c.id
+       JOIN users u ON o.sales_id = u.id
+       WHERE o.payment_status != "lunas" AND o.due_date < CURRENT_DATE() ${ordCond}`,
+      ordParams
+    );
 
     return successResponse(res, {
       total_revenue: parseFloat(revResult[0].total_revenue),
@@ -3690,37 +4137,84 @@ app.get('/api/accounting/summary', authenticateToken, async (req, res) => {
 // GET /api/dashboard/stats
 app.get('/api/dashboard/stats', authenticateToken, async (req, res) => {
   try {
-    const [visitsToday] = await pool.query('SELECT COUNT(*) as count FROM visits WHERE visit_date = CURDATE()');
-    const [ordersToday] = await pool.query(
-      `SELECT COUNT(*) as count, IFNULL(SUM(grand_total), 0) as revenue, COUNT(DISTINCT customer_id) as distinct_customers
-       FROM orders
-       WHERE DATE(order_date) = CURDATE() AND status != 'cancelled' AND status != 'rejected'`
+    const branchScope = await getAdminBranchScope(req.user);
+    const custBr = buildCustomerBranchCondition('c', branchScope);
+    const salesBr = buildSalesBranchCondition('u', branchScope);
+
+    const ordBrSql = branchScope
+      ? ` AND (LOWER(IFNULL(u.branch_city, '')) LIKE ? OR LOWER(IFNULL(c.regency_name, '')) LIKE ?)`
+      : '';
+    const ordBrParams = branchScope ? [branchScope.likePattern, branchScope.likePattern] : [];
+
+    const [visitsToday] = await pool.query(
+      `SELECT COUNT(*) as count
+       FROM visits v
+       JOIN users u ON v.sales_id = u.id
+       WHERE v.visit_date = CURDATE() ${salesBr.sql}`,
+      salesBr.params
     );
-    const [visitsWithOrder] = await pool.query('SELECT COUNT(*) as count FROM visits WHERE visit_date = CURDATE() AND result_type = "order"');
+    const [ordersToday] = await pool.query(
+      `SELECT COUNT(*) as count, IFNULL(SUM(o.grand_total), 0) as revenue, COUNT(DISTINCT o.customer_id) as distinct_customers
+       FROM orders o
+       JOIN customers c ON o.customer_id = c.id
+       JOIN users u ON o.sales_id = u.id
+       WHERE DATE(o.order_date) = CURDATE() AND o.status != 'cancelled' AND o.status != 'rejected' ${ordBrSql}`,
+      ordBrParams
+    );
+    const [visitsWithOrder] = await pool.query(
+      `SELECT COUNT(*) as count
+       FROM visits v
+       JOIN users u ON v.sales_id = u.id
+       WHERE v.visit_date = CURDATE() AND v.result_type = "order" ${salesBr.sql}`,
+      salesBr.params
+    );
     const [unvisitedOrderCustomers] = await pool.query(
       `SELECT COUNT(DISTINCT o.customer_id) as count
        FROM orders o
-       WHERE DATE(o.order_date) = CURDATE() AND o.status != 'cancelled' AND o.status != 'rejected'
+       JOIN customers c ON o.customer_id = c.id
+       JOIN users u ON o.sales_id = u.id
+       WHERE DATE(o.order_date) = CURDATE() AND o.status != 'cancelled' AND o.status != 'rejected' ${ordBrSql}
          AND NOT EXISTS (
            SELECT 1 FROM visits v WHERE v.sales_id = o.sales_id AND v.customer_id = o.customer_id AND v.visit_date = CURDATE()
-         )`
+         )`,
+      ordBrParams
     );
     // Include Setoran Harian Sales hari ini agar omset & transaksi tetap terbaca walau belum ada faktur order
     const [depositsToday] = await pool.query(
       `SELECT COUNT(*) as count,
-              IFNULL(SUM(total_sales_amount), 0) as total_sales,
-              IFNULL(SUM(net_deposit_amount), 0) as total_net
-       FROM daily_deposits
-       WHERE DATE(deposit_date) = CURDATE() AND status != 'rejected'`
+              IFNULL(SUM(dd.total_sales_amount), 0) as total_sales,
+              IFNULL(SUM(dd.net_deposit_amount), 0) as total_net
+       FROM daily_deposits dd
+       JOIN users u ON dd.sales_id = u.id
+       WHERE DATE(dd.deposit_date) = CURDATE() AND dd.status != 'rejected' ${salesBr.sql}`,
+      salesBr.params
     );
-    const [monthSummary] = await pool.query(
-      `SELECT
-        (SELECT IFNULL(SUM(grand_total), 0) FROM orders WHERE DATE_FORMAT(order_date, '%Y-%m') = DATE_FORMAT(CURDATE(), '%Y-%m') AND status != 'cancelled' AND status != 'rejected') as orders_month_rev,
-        (SELECT IFNULL(SUM(total_sales_amount), 0) FROM daily_deposits WHERE DATE_FORMAT(deposit_date, '%Y-%m') = DATE_FORMAT(CURDATE(), '%Y-%m') AND status != 'rejected') as deposits_month_rev`
+    const [ordersMonthRow] = await pool.query(
+      `SELECT IFNULL(SUM(o.grand_total), 0) as orders_month_rev
+       FROM orders o
+       JOIN customers c ON o.customer_id = c.id
+       JOIN users u ON o.sales_id = u.id
+       WHERE DATE_FORMAT(o.order_date, '%Y-%m') = DATE_FORMAT(CURDATE(), '%Y-%m')
+         AND o.status != 'cancelled' AND o.status != 'rejected' ${ordBrSql}`,
+      ordBrParams
+    );
+    const [depositsMonthRow] = await pool.query(
+      `SELECT IFNULL(SUM(dd.total_sales_amount), 0) as deposits_month_rev
+       FROM daily_deposits dd
+       JOIN users u ON dd.sales_id = u.id
+       WHERE DATE_FORMAT(dd.deposit_date, '%Y-%m') = DATE_FORMAT(CURDATE(), '%Y-%m')
+         AND dd.status != 'rejected' ${salesBr.sql}`,
+      salesBr.params
     );
 
-    const [activeSales] = await pool.query('SELECT COUNT(*) as count FROM users WHERE role = "sales" AND is_active = 1');
-    const [totalCustomers] = await pool.query('SELECT COUNT(*) as count FROM customers WHERE is_active = 1');
+    const [activeSales] = await pool.query(
+      `SELECT COUNT(*) as count FROM users u WHERE u.role = "sales" AND u.is_active = 1 ${salesBr.sql}`,
+      salesBr.params
+    );
+    const [totalCustomers] = await pool.query(
+      `SELECT COUNT(*) as count FROM customers c WHERE c.is_active = 1 ${custBr.sql}`,
+      custBr.params
+    );
 
     const explicitAndOrderVisits = (visitsToday[0].count || 0) + (unvisitedOrderCustomers[0].count || 0);
     const depositCountToday = parseInt(depositsToday[0]?.count || 0);
@@ -3735,8 +4229,8 @@ app.get('/api/dashboard/stats', authenticateToken, async (req, res) => {
     const effectiveOrdersToday = orderCountToday > 0 ? orderCountToday : depositCountToday;
     const effectiveRevenueToday = orderRevToday > 0 ? orderRevToday : depositRevToday;
     const revenueMonth = Math.max(
-      parseFloat(monthSummary[0]?.orders_month_rev || 0),
-      parseFloat(monthSummary[0]?.deposits_month_rev || 0)
+      parseFloat(ordersMonthRow[0]?.orders_month_rev || 0),
+      parseFloat(depositsMonthRow[0]?.deposits_month_rev || 0)
     );
 
     return successResponse(res, {
@@ -3749,7 +4243,8 @@ app.get('/api/dashboard/stats', authenticateToken, async (req, res) => {
       revenue_month: revenueMonth,
       hit_rate_percent: hitRate,
       active_sales_count: activeSales[0].count,
-      total_customers: totalCustomers[0].count
+      total_customers: totalCustomers[0].count,
+      branch_city: branchScope ? branchScope.branchCity : null
     });
   } catch (err) {
     return errorResponse(res, err.message, 500);
@@ -3761,9 +4256,11 @@ app.get('/api/reports/sales-performance', authenticateToken, async (req, res) =>
   try {
     const startDate = req.query.start_date || new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().split('T')[0];
     const endDate = req.query.end_date || new Date().toISOString().split('T')[0];
+    const branchScope = await getAdminBranchScope(req.user);
+    const salesBr = buildSalesBranchCondition('u', branchScope);
 
     const [rows] = await pool.query(
-      `SELECT u.id as sales_id, u.name as sales_name, u.vehicle_type, u.vehicle_number,
+      `SELECT u.id as sales_id, u.name as sales_name, u.vehicle_type, u.vehicle_number, u.branch_city,
               (SELECT COUNT(*) FROM visits v WHERE v.sales_id = u.id AND v.visit_date BETWEEN ? AND ?) as explicit_visits,
               (SELECT COUNT(DISTINCT CONCAT(o.customer_id, '-', o.order_date))
                FROM orders o
@@ -3778,7 +4275,7 @@ app.get('/api/reports/sales-performance', authenticateToken, async (req, res) =>
               (SELECT COUNT(*) FROM daily_deposits dd WHERE dd.sales_id = u.id AND dd.deposit_date BETWEEN ? AND ? AND dd.status != 'rejected') as total_deposits,
               (SELECT IFNULL(SUM(dd.total_sales_amount), 0) FROM daily_deposits dd WHERE dd.sales_id = u.id AND dd.deposit_date BETWEEN ? AND ? AND dd.status != 'rejected') as deposit_revenue
        FROM users u
-       WHERE u.role = 'sales' AND u.is_active = 1
+       WHERE u.role = 'sales' AND u.is_active = 1 ${salesBr.sql}
        ORDER BY total_revenue DESC`,
       [
         startDate, endDate,
@@ -3788,7 +4285,8 @@ app.get('/api/reports/sales-performance', authenticateToken, async (req, res) =>
         startDate, endDate,
         startDate, endDate,
         startDate, endDate,
-        startDate, endDate
+        startDate, endDate,
+        ...salesBr.params
       ]
     );
 
@@ -3840,6 +4338,33 @@ app.get('/api/owner/analytics', authenticateToken, async (req, res) => {
       return errorResponse(res, 'Akses terbatas untuk akun Owner & Manajemen Pusat ALSYFA', 403);
     }
 
+    const periodMode = req.query.period_mode || 'all'; // 'all' | 'day' | 'month' | 'year'
+    const filterDate = req.query.date || null;
+    const filterMonth = req.query.month || null;
+    const filterYear = req.query.year || null;
+    const selectedCity = req.query.city || null;
+
+    let orderPeriodSql = '';
+    let orderPeriodParams = [];
+    let depositPeriodSql = '';
+    let depositPeriodParams = [];
+    if (periodMode === 'day' && filterDate) {
+      orderPeriodSql = ' AND DATE(o.order_date) = ?';
+      orderPeriodParams = [filterDate];
+      depositPeriodSql = ' AND DATE(dd.deposit_date) = ?';
+      depositPeriodParams = [filterDate];
+    } else if (periodMode === 'month' && filterMonth) {
+      orderPeriodSql = " AND DATE_FORMAT(o.order_date, '%Y-%m') = ?";
+      orderPeriodParams = [filterMonth];
+      depositPeriodSql = " AND DATE_FORMAT(dd.deposit_date, '%Y-%m') = ?";
+      depositPeriodParams = [filterMonth];
+    } else if (periodMode === 'year' && filterYear) {
+      orderPeriodSql = " AND DATE_FORMAT(o.order_date, '%Y') = ?";
+      orderPeriodParams = [filterYear];
+      depositPeriodSql = " AND DATE_FORMAT(dd.deposit_date, '%Y') = ?";
+      depositPeriodParams = [filterYear];
+    }
+
     // 1. MODAL (Capital)
     const [settingRows] = await pool.query('SELECT setting_value FROM company_settings WHERE setting_key = "additional_cash_capital"').catch(() => [[]]);
     const additionalCashCapital = settingRows.length > 0 && settingRows[0].setting_value ? parseFloat(settingRows[0].setting_value) || 0 : 0;
@@ -3863,7 +4388,7 @@ app.get('/api/owner/analytics', authenticateToken, async (req, res) => {
     const totalAllowances = parseFloat(allowanceCost[0].total);
     const totalCapital = totalInventoryCapital + totalAllowances + additionalCashCapital;
 
-    // 2. LABA GLOBAL (Global Profitability)
+    // 2. LABA GLOBAL (Global Profitability - sesuai periode filter jika dipilih)
     const [salesSummary] = await pool.query(
       `SELECT 
         IFNULL(SUM(o.grand_total), 0) as total_revenue,
@@ -3871,14 +4396,16 @@ app.get('/api/owner/analytics', authenticateToken, async (req, res) => {
         IFNULL(SUM(o.grand_total - o.paid_amount), 0) as total_receivable,
         COUNT(o.id) as total_orders
        FROM orders o
-       WHERE o.status != 'cancelled' AND o.status != 'rejected'`
+       WHERE o.status != 'cancelled' AND o.status != 'rejected' ${orderPeriodSql}`,
+      orderPeriodParams
     );
 
     const [cogsSummary] = await pool.query(
       `SELECT IFNULL(SUM(oi.cost_price * oi.qty), 0) as total_cogs
        FROM order_items oi
        JOIN orders o ON oi.order_id = o.id
-       WHERE o.status != 'cancelled' AND o.status != 'rejected'`
+       WHERE o.status != 'cancelled' AND o.status != 'rejected' ${orderPeriodSql}`,
+      orderPeriodParams
     );
 
     const totalRevenue = parseFloat(salesSummary[0].total_revenue);
@@ -3890,118 +4417,178 @@ app.get('/api/owner/analytics', authenticateToken, async (req, res) => {
     const grossMargin = totalRevenue > 0 ? ((grossProfit / totalRevenue) * 100).toFixed(1) : 0;
     const netMargin = totalRevenue > 0 ? ((netProfit / totalRevenue) * 100).toFixed(1) : 0;
 
-    // 3. LAPORAN KEUANGAN & LABA TIAP CABANG / KOTA
-    const [branchRows] = await pool.query(
-      `SELECT 
-        IFNULL(c.regency_name, 'Kabupaten Bogor') as branch_city,
-        COUNT(DISTINCT c.id) as total_customers,
-        COUNT(DISTINCT o.id) as total_orders,
-        IFNULL(SUM(o.grand_total), 0) as revenue,
-        IFNULL(SUM(o.paid_amount), 0) as collected,
-        IFNULL(SUM(oi.cost_price * oi.qty), 0) as cogs
+    // 3. LAPORAN KEUANGAN & LABA TIAP CABANG / KOTA (Bebas duplikasi cartesian & sinkron dgn dashboard Admin)
+    const [custCountRows] = await pool.query(
+      `SELECT COALESCE(NULLIF(TRIM(c.regency_name), ''), NULLIF(TRIM(u.branch_city), ''), 'Lainnya') as raw_city,
+              COUNT(DISTINCT c.id) as total_customers
        FROM customers c
-       LEFT JOIN orders o ON c.id = o.customer_id AND o.status != 'cancelled' AND o.status != 'rejected'
-       LEFT JOIN order_items oi ON o.id = oi.order_id
-       GROUP BY branch_city
-       ORDER BY revenue DESC`
+       LEFT JOIN users u ON c.sales_id = u.id
+       GROUP BY raw_city`
     );
 
-    const branchReports = branchRows.map(b => {
-      const rev = parseFloat(b.revenue);
-      const cogs = parseFloat(b.cogs);
-      const profit = rev - cogs;
-      const margin = rev > 0 ? ((profit / rev) * 100).toFixed(1) : 0;
-      return {
-        branch_city: b.branch_city,
-        total_customers: parseInt(b.total_customers),
-        total_orders: parseInt(b.total_orders),
-        revenue: rev,
-        collected: parseFloat(b.collected),
-        cogs: cogs,
-        profit: profit,
-        margin_percent: parseFloat(margin)
-      };
-    });
+    const [orderAggRows] = await pool.query(
+      `SELECT COALESCE(NULLIF(TRIM(c.regency_name), ''), NULLIF(TRIM(u.branch_city), ''), 'Lainnya') as raw_city,
+              COUNT(o.id) as total_orders,
+              IFNULL(SUM(o.grand_total), 0) as revenue,
+              IFNULL(SUM(o.paid_amount), 0) as collected,
+              IFNULL(SUM(oi_agg.total_qty), 0) as total_items_sold,
+              IFNULL(SUM(oi_agg.total_cogs), 0) as cogs
+       FROM orders o
+       LEFT JOIN customers c ON o.customer_id = c.id
+       LEFT JOIN users u ON o.sales_id = u.id
+       LEFT JOIN (
+         SELECT order_id, SUM(qty) as total_qty, SUM(cost_price * qty) as total_cogs
+         FROM order_items
+         GROUP BY order_id
+       ) oi_agg ON o.id = oi_agg.order_id
+       WHERE o.status != 'cancelled' AND o.status != 'rejected' ${orderPeriodSql}
+       GROUP BY raw_city`,
+      orderPeriodParams
+    );
 
-    // Gabungkan daftar kota/cabang yang ditambahkan Owner / Admin di tabel branch_cities
+    const [depositAggRows] = await pool.query(
+      `SELECT COALESCE(NULLIF(TRIM(u.branch_city), ''), 'Lainnya') as raw_city,
+              COUNT(dd.id) as deposit_count,
+              IFNULL(SUM(dd.total_sales_amount), 0) as deposit_revenue
+       FROM daily_deposits dd
+       JOIN users u ON dd.sales_id = u.id
+       WHERE dd.status != 'rejected' ${depositPeriodSql}
+       GROUP BY raw_city`,
+      depositPeriodParams
+    );
+
     const [registeredBranches] = await pool.query(
       `SELECT id, city_name, province_name, regency_code, notes, IFNULL(source, 'owner') as source,
               DATE_FORMAT(created_at, '%Y-%m-%d') as opened_date
        FROM branch_cities WHERE is_active = 1 ORDER BY id DESC`
     ).catch(() => [[]]);
 
-    // Lampirkan branch_id, province_name & source ke kota yang sudah ada di branchReports
-    for (const br of branchReports) {
-      const regMatch = registeredBranches.find(
-        (rb) => rb.city_name.toLowerCase() === br.branch_city.toLowerCase()
-      );
-      br.branch_id = regMatch ? regMatch.id : null;
-      br.province_name = regMatch ? regMatch.province_name : null;
-      br.regency_code = regMatch ? regMatch.regency_code : null;
-      br.notes = regMatch ? regMatch.notes : null;
-      br.source = regMatch ? (regMatch.source || 'owner') : 'customer';
-      br.opened_date = regMatch ? regMatch.opened_date : null;
-    }
-
-    for (const rb of registeredBranches) {
-      if (!branchReports.some(b => b.branch_city.toLowerCase() === rb.city_name.toLowerCase())) {
-        branchReports.push({
-          branch_id: rb.id,
-          branch_city: rb.city_name,
-          province_name: rb.province_name,
-          regency_code: rb.regency_code,
-          notes: rb.notes,
-          source: rb.source || 'owner',
-          opened_date: rb.opened_date || null,
-          total_customers: 0,
-          total_orders: 0,
-          revenue: 0,
-          collected: 0,
-          cogs: 0,
-          profit: 0,
-          margin_percent: 0
-        });
-      }
-    }
-
-    // Pastikan kota dari rute aktif Admin juga muncul jika belum masuk branch_cities
     const [routeCities] = await pool.query(
       `SELECT DISTINCT regency_name as city_name, province_name
        FROM routes WHERE is_active = 1 AND regency_name IS NOT NULL AND regency_name != ''`
     ).catch(() => [[]]);
-    for (const rc of routeCities) {
-      if (!branchReports.some(b => b.branch_city.toLowerCase() === rc.city_name.toLowerCase())) {
-        branchReports.push({
-          branch_id: null,
-          branch_city: rc.city_name,
-          province_name: rc.province_name || 'Jawa Timur',
-          regency_code: null,
-          notes: 'Kota aktif dari jadwal rute Admin',
-          source: 'admin',
-          opened_date: null,
+
+    // Gabungkan data cabang berdasar inti nama kota agar "Kabupaten Jombang" & "Jombang" sinkron 100%
+    const branchMap = new Map();
+    const ensureBranchEntry = (cityName) => {
+      const clean = (cityName || 'Lainnya').trim();
+      const core = normalizeBranchCore(clean) || clean.toLowerCase();
+      if (!branchMap.has(core)) {
+        const regMatch = registeredBranches.find((rb) => (normalizeBranchCore(rb.city_name) || rb.city_name.toLowerCase()) === core);
+        branchMap.set(core, {
+          core,
+          branch_id: regMatch ? regMatch.id : null,
+          branch_city: regMatch ? regMatch.city_name : clean,
+          province_name: regMatch ? regMatch.province_name : null,
+          regency_code: regMatch ? regMatch.regency_code : null,
+          notes: regMatch ? regMatch.notes : null,
+          source: regMatch ? (regMatch.source || 'owner') : 'customer',
+          opened_date: regMatch ? regMatch.opened_date : null,
           total_customers: 0,
           total_orders: 0,
-          revenue: 0,
+          total_items_sold: 0,
+          order_revenue: 0,
+          deposit_revenue: 0,
           collected: 0,
           cogs: 0,
-          profit: 0,
-          margin_percent: 0
         });
+      }
+      return branchMap.get(core);
+    };
+
+    for (const rb of registeredBranches) ensureBranchEntry(rb.city_name);
+    for (const rc of routeCities) {
+      const entry = ensureBranchEntry(rc.city_name);
+      if (!entry.province_name && rc.province_name) entry.province_name = rc.province_name;
+    }
+    for (const cc of custCountRows) {
+      if (cc.raw_city === 'Lainnya' && parseInt(cc.total_customers) === 0) continue;
+      const entry = ensureBranchEntry(cc.raw_city);
+      entry.total_customers += parseInt(cc.total_customers || 0);
+    }
+    for (const oa of orderAggRows) {
+      if (oa.raw_city === 'Lainnya' && parseFloat(oa.revenue || 0) === 0) continue;
+      const entry = ensureBranchEntry(oa.raw_city);
+      entry.total_orders += parseInt(oa.total_orders || 0);
+      entry.total_items_sold += parseInt(oa.total_items_sold || 0);
+      entry.order_revenue += parseFloat(oa.revenue || 0);
+      entry.collected += parseFloat(oa.collected || 0);
+      entry.cogs += parseFloat(oa.cogs || 0);
+    }
+    for (const da of depositAggRows) {
+      if (da.raw_city === 'Lainnya' && parseFloat(da.deposit_revenue || 0) === 0) continue;
+      const entry = ensureBranchEntry(da.raw_city);
+      entry.deposit_revenue += parseFloat(da.deposit_revenue || 0);
+      if (entry.total_orders === 0 && parseInt(da.deposit_count || 0) > 0) {
+        entry.total_orders += parseInt(da.deposit_count || 0);
       }
     }
 
+    const branchReports = Array.from(branchMap.values()).map((b) => {
+      const rev = b.order_revenue > 0 ? b.order_revenue : b.deposit_revenue;
+      const cogs = b.cogs;
+      const profit = rev - cogs;
+      const margin = rev > 0 ? ((profit / rev) * 100).toFixed(1) : 0;
+      return {
+        branch_id: b.branch_id,
+        branch_city: b.branch_city,
+        province_name: b.province_name,
+        regency_code: b.regency_code,
+        notes: b.notes,
+        source: b.source,
+        opened_date: b.opened_date,
+        total_customers: b.total_customers,
+        total_orders: b.total_orders,
+        total_items_sold: b.total_items_sold,
+        revenue: rev,
+        collected: b.collected,
+        cogs: cogs,
+        profit: profit,
+        margin_percent: parseFloat(margin),
+      };
+    }).sort((a, b) => b.revenue - a.revenue);
+
     const newAdminBranches = branchReports.filter(b => b.source === 'admin' || b.source === 'sales');
 
-    // 4. GRAFIK PERTUMBUHAN BULANAN
+    // Breakdown Penjualan Per Item Produk sesuai Cabang & Periode yang Dipilih
+    let cityBreakdownSql = '';
+    let cityBreakdownParams = [];
+    if (selectedCity && selectedCity !== 'all') {
+      const cityCore = normalizeBranchCore(selectedCity) || selectedCity.toLowerCase();
+      const likePat = `%${cityCore}%`;
+      cityBreakdownSql = ` AND (LOWER(IFNULL(c.regency_name, '')) LIKE ? OR LOWER(IFNULL(u.branch_city, '')) LIKE ?)`;
+      cityBreakdownParams = [likePat, likePat];
+    }
+
+    const [productBreakdownRows] = await pool.query(
+      `SELECT p.id as product_id, p.name as product_name, p.category, p.unit,
+              IFNULL(SUM(oi.qty), 0) as total_qty,
+              IFNULL(SUM(oi.total_price), 0) as gross_revenue,
+              IFNULL(SUM(oi.cost_price * oi.qty), 0) as total_cogs,
+              IFNULL(SUM(oi.total_price - (oi.cost_price * oi.qty)), 0) as net_profit
+       FROM order_items oi
+       JOIN orders o ON oi.order_id = o.id
+       JOIN products p ON oi.product_id = p.id
+       LEFT JOIN customers c ON o.customer_id = c.id
+       LEFT JOIN users u ON o.sales_id = u.id
+       WHERE o.status != 'cancelled' AND o.status != 'rejected' ${orderPeriodSql} ${cityBreakdownSql}
+       GROUP BY p.id, p.name, p.category, p.unit
+       ORDER BY total_qty DESC`,
+      [...orderPeriodParams, ...cityBreakdownParams]
+    );
+
+    // 4. GRAFIK PERTUMBUHAN BULANAN (Bebas cartesian product)
     const [monthlyRows] = await pool.query(
       `SELECT 
         DATE_FORMAT(o.order_date, '%Y-%m') as period,
         DATE_FORMAT(o.order_date, '%M %Y') as label,
-        COUNT(DISTINCT o.id) as order_count,
+        COUNT(o.id) as order_count,
         IFNULL(SUM(o.grand_total), 0) as revenue,
-        IFNULL(SUM(oi.cost_price * oi.qty), 0) as cogs
+        IFNULL(SUM(oi_agg.total_cogs), 0) as cogs
        FROM orders o
-       JOIN order_items oi ON o.id = oi.order_id
+       LEFT JOIN (
+         SELECT order_id, SUM(cost_price * qty) as total_cogs FROM order_items GROUP BY order_id
+       ) oi_agg ON o.id = oi_agg.order_id
        WHERE o.status != 'cancelled' AND o.status != 'rejected'
        GROUP BY period, label
        ORDER BY period ASC`
@@ -4024,11 +4611,13 @@ app.get('/api/owner/analytics', authenticateToken, async (req, res) => {
     const [yearlyRows] = await pool.query(
       `SELECT 
         DATE_FORMAT(o.order_date, '%Y') as year,
-        COUNT(DISTINCT o.id) as order_count,
+        COUNT(o.id) as order_count,
         IFNULL(SUM(o.grand_total), 0) as revenue,
-        IFNULL(SUM(oi.cost_price * oi.qty), 0) as cogs
+        IFNULL(SUM(oi_agg.total_cogs), 0) as cogs
        FROM orders o
-       JOIN order_items oi ON o.id = oi.order_id
+       LEFT JOIN (
+         SELECT order_id, SUM(cost_price * qty) as total_cogs FROM order_items GROUP BY order_id
+       ) oi_agg ON o.id = oi_agg.order_id
        WHERE o.status != 'cancelled' AND o.status != 'rejected'
        GROUP BY year
        ORDER BY year ASC`
@@ -4045,10 +4634,10 @@ app.get('/api/owner/analytics', authenticateToken, async (req, res) => {
       };
     });
 
-    const selectedCity = req.query.city || null;
     let selectedCityData = null;
     if (selectedCity && selectedCity !== 'all') {
-      const match = branchReports.find(b => b.branch_city.toLowerCase() === selectedCity.toLowerCase());
+      const targetCore = normalizeBranchCore(selectedCity) || selectedCity.toLowerCase();
+      const match = branchReports.find(b => (normalizeBranchCore(b.branch_city) || b.branch_city.toLowerCase()) === targetCore);
       if (match) {
         selectedCityData = match;
       }
@@ -4079,6 +4668,16 @@ app.get('/api/owner/analytics', authenticateToken, async (req, res) => {
       available_cities: branchReports.map(b => b.branch_city),
       new_admin_branches: newAdminBranches,
       branch_performance: branchReports,
+      product_breakdown: productBreakdownRows.map(p => ({
+        product_id: p.product_id,
+        product_name: p.product_name,
+        category: p.category,
+        unit: p.unit,
+        total_qty: parseInt(p.total_qty || 0),
+        gross_revenue: parseFloat(p.gross_revenue || 0),
+        total_cogs: parseFloat(p.total_cogs || 0),
+        net_profit: parseFloat(p.net_profit || 0)
+      })),
       growth_chart: {
         monthly: monthlyGrowth.length > 0 ? monthlyGrowth : [
           { period: '2026-09', label: 'September 2026', orders: 18, revenue: 12500000, cogs: 8200000, profit: 4300000 },
@@ -4187,9 +4786,17 @@ app.get('/api/deposits', authenticateToken, async (req, res) => {
     if (req.user.role === 'sales') {
       whereClause += ' AND dd.sales_id = ?';
       params.push(req.user.id);
-    } else if (sales_id) {
-      whereClause += ' AND dd.sales_id = ?';
-      params.push(sales_id);
+    } else {
+      const branchScope = await getAdminBranchScope(req.user);
+      if (branchScope) {
+        const brCond = buildSalesBranchCondition('u', branchScope);
+        whereClause += brCond.sql;
+        params.push(...brCond.params);
+      }
+      if (sales_id) {
+        whereClause += ' AND dd.sales_id = ?';
+        params.push(sales_id);
+      }
     }
 
     if (date) {
@@ -4456,6 +5063,12 @@ app.get('/api/targets', authenticateToken, async (req, res) => {
 
     let salesWhere = 'WHERE u.role = "sales" AND u.is_active = 1';
     let params = [];
+    const branchScope = await getAdminBranchScope(req.user);
+    if (branchScope) {
+      const brCond = buildSalesBranchCondition('u', branchScope);
+      salesWhere += brCond.sql;
+      params.push(...brCond.params);
+    }
     if (salesId) {
       salesWhere += ' AND u.id = ?';
       params.push(salesId);
@@ -4892,6 +5505,158 @@ app.post('/api/targets/cities', authenticateToken, async (req, res) => {
     );
 
     return successResponse(res, { city_name, month, pack, dus, rupiah }, null, `Target kota ${city_name} berhasil disimpan`);
+  } catch (err) {
+    return errorResponse(res, err.message, 500);
+  }
+});
+
+// ========================================================
+// TARGET BULANAN SUPERVISOR & ADMIN DARI OWNER (management_targets)
+// ========================================================
+
+// GET /api/owner/management-targets (List Target & Realisasi untuk Owner, SPV, Admin)
+app.get('/api/owner/management-targets', authenticateToken, async (req, res) => {
+  try {
+    const month = req.query.month || new Date().toISOString().substring(0, 7);
+    const userId = req.query.user_id || null;
+
+    let userWhere = "WHERE u.role IN ('supervisor', 'admin') AND u.is_active = 1";
+    let userParams = [];
+
+    // Jika bukan owner, user hanya bisa melihat target miliknya sendiri
+    if (req.user.role === 'supervisor' || req.user.role === 'admin') {
+      userWhere += " AND u.id = ?";
+      userParams.push(req.user.id);
+    } else if (userId) {
+      userWhere += " AND u.id = ?";
+      userParams.push(userId);
+    }
+
+    const [users] = await pool.query(
+      `SELECT u.id, u.name, u.role, u.branch_city, u.avatar, u.phone
+       FROM users u ${userWhere} ORDER BY u.role ASC, u.name ASC`,
+      userParams
+    );
+
+    const [targets] = await pool.query(
+      `SELECT * FROM management_targets WHERE month = ?`,
+      [month]
+    );
+
+    const targetMap = new Map();
+    targets.forEach(t => targetMap.set(t.user_id, t));
+
+    // Hitung realisasi pencapaian di bulan tersebut
+    const result = [];
+    for (const u of users) {
+      const tgt = targetMap.get(u.id);
+
+      let actualRevenue = 0;
+      let actualPack = 0;
+
+      if (u.branch_city) {
+        const [ordRows] = await pool.query(
+          `SELECT IFNULL(SUM(o.grand_total), 0) as rev,
+                  IFNULL(SUM(oi.qty), 0) as total_pack
+           FROM orders o
+           JOIN customers c ON o.customer_id = c.id
+           LEFT JOIN users u_sales ON o.sales_id = u_sales.id
+           LEFT JOIN order_items oi ON o.id = oi.order_id
+           WHERE DATE_FORMAT(o.order_date, '%Y-%m') = ?
+             AND o.status != 'cancelled' AND o.status != 'rejected'
+             AND (LOWER(IFNULL(c.regency_name, '')) LIKE ? OR LOWER(IFNULL(u_sales.branch_city, '')) LIKE ?)`,
+          [month, `%${normalizeBranchCore(u.branch_city)}%`, `%${normalizeBranchCore(u.branch_city)}%`]
+        );
+        actualRevenue = parseFloat(ordRows[0]?.rev || 0);
+        actualPack = parseInt(ordRows[0]?.total_pack || 0);
+      } else {
+        const [ordRows] = await pool.query(
+          `SELECT IFNULL(SUM(o.grand_total), 0) as rev,
+                  IFNULL(SUM(oi.qty), 0) as total_pack
+           FROM orders o
+           LEFT JOIN order_items oi ON o.id = oi.order_id
+           WHERE DATE_FORMAT(o.order_date, '%Y-%m') = ?
+             AND o.status != 'cancelled' AND o.status != 'rejected'`,
+          [month]
+        );
+        actualRevenue = parseFloat(ordRows[0]?.rev || 0);
+        actualPack = parseInt(ordRows[0]?.total_pack || 0);
+      }
+
+      const targetRupiah = tgt ? parseFloat(tgt.target_rupiah || 0) : 0;
+      const targetPack = tgt ? parseInt(tgt.target_pack || 0) : 0;
+      const percentage = targetRupiah > 0 ? Math.min(100, Math.round((actualRevenue / targetRupiah) * 100)) : 0;
+
+      result.push({
+        id: tgt?.id || null,
+        user_id: u.id,
+        user_name: u.name,
+        role: u.role,
+        branch_city: u.branch_city,
+        month,
+        target_rupiah: targetRupiah,
+        target_pack: targetPack,
+        actual_rupiah: actualRevenue,
+        actual_pack: actualPack,
+        percentage,
+        notes: tgt?.notes || null
+      });
+    }
+
+    return successResponse(res, {
+      month,
+      targets: result
+    });
+  } catch (err) {
+    return errorResponse(res, err.message, 500);
+  }
+});
+
+// POST /api/owner/management-targets (Owner Simpan/Update Target SPV & Admin)
+app.post('/api/owner/management-targets', authenticateToken, async (req, res) => {
+  try {
+    if (req.user.role !== 'owner') {
+      return errorResponse(res, 'Hanya akun Owner yang dapat memberikan target bulanan ke Supervisor & Admin', 403);
+    }
+    const { user_id, month, target_rupiah, target_pack, notes } = req.body;
+    if (!user_id || !month) {
+      return errorResponse(res, 'Petugas (Supervisor/Admin) dan bulan target (YYYY-MM) wajib dipilih', 400);
+    }
+
+    const [userRows] = await pool.query('SELECT role, name FROM users WHERE id = ?', [user_id]);
+    if (userRows.length === 0) {
+      return errorResponse(res, 'Pengguna tidak ditemukan', 404);
+    }
+    const u = userRows[0];
+    const rupiah = parseFloat(target_rupiah || 0);
+    const pack = parseInt(target_pack || 0);
+
+    await pool.query(
+      `INSERT INTO management_targets (user_id, role, month, target_rupiah, target_pack, notes, assigned_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE
+         target_rupiah = VALUES(target_rupiah),
+         target_pack = VALUES(target_pack),
+         notes = VALUES(notes),
+         assigned_by = VALUES(assigned_by)`,
+      [user_id, u.role, month, rupiah, pack, notes || null, req.user.id]
+    );
+
+    return successResponse(res, { user_id, month, target_rupiah: rupiah, target_pack: pack }, null, `Target bulanan untuk ${u.name} berhasil disimpan`);
+  } catch (err) {
+    return errorResponse(res, err.message, 500);
+  }
+});
+
+// DELETE /api/owner/management-targets/:id (Owner Hapus Target)
+app.delete('/api/owner/management-targets/:id', authenticateToken, async (req, res) => {
+  try {
+    if (req.user.role !== 'owner') {
+      return errorResponse(res, 'Hanya akun Owner yang dapat menghapus target bulanan', 403);
+    }
+    const { id } = req.params;
+    await pool.query('DELETE FROM management_targets WHERE id = ?', [id]);
+    return successResponse(res, { id: parseInt(id) }, null, 'Target bulanan berhasil dihapus');
   } catch (err) {
     return errorResponse(res, err.message, 500);
   }

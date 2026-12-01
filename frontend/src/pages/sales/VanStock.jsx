@@ -36,7 +36,7 @@ export default function VanStock() {
 
   const handleOpenReturn = (stock) => {
     setSelectedProduct(stock);
-    setReturnQty(Math.min(stock.current_stock, 1));
+    setReturnQty(stock.current_stock || 1);
     setModalOpen(true);
   };
 
@@ -54,6 +54,7 @@ export default function VanStock() {
         sales_id: user.id,
         product_id: selectedProduct.product_id,
         qty: returnQty,
+        date: selectedProduct.stock_date ? String(selectedProduct.stock_date).substring(0, 10) : undefined,
         notes: returnNotes || 'Pengembalian sisa stok fisik ke gudang pusat',
       });
 

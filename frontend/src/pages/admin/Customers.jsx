@@ -8,7 +8,8 @@ import {
   Tag,
   Calendar,
   CheckCircle2,
-  RefreshCw
+  RefreshCw,
+  Camera
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import AdminLayout from '../../components/layout/AdminLayout';
@@ -60,6 +61,7 @@ export default function Customers() {
     latitude: '',
     longitude: '',
     credit_limit: 5000000,
+    image: '',
     notes: ''
   });
 
@@ -322,6 +324,7 @@ export default function Customers() {
       latitude: '-7.257472',
       longitude: '112.752088',
       credit_limit: 5000000,
+      image: '',
       notes: ''
     });
     loadRegencies(initProvCode);
@@ -354,6 +357,7 @@ export default function Customers() {
       latitude: c.latitude || '',
       longitude: c.longitude || '',
       credit_limit: c.credit_limit || 0,
+      image: c.image || '',
       notes: c.notes || ''
     });
     loadRegencies(provCode);
@@ -1099,6 +1103,42 @@ export default function Customers() {
               onChange={(e) => setForm({ ...form, address: e.target.value })}
               className="w-full rounded-xl border border-slate-200 p-2.5 text-slate-800"
             />
+          </div>
+
+          <div>
+            <label className="block font-bold text-slate-700 uppercase tracking-wider mb-1">
+              Foto Fisik Toko / Outlet
+            </label>
+            <div className="flex items-center gap-3 p-2.5 rounded-xl border border-dashed border-slate-300 bg-slate-50/70">
+              <div className="h-14 w-14 rounded-xl bg-white border border-slate-200 overflow-hidden flex items-center justify-center shrink-0">
+                {form.image ? (
+                  <img
+                    src={form.image.startsWith('data:') ? form.image : getStorageUrl(form.image)}
+                    alt="Foto Toko"
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <Camera className="h-5 w-5 text-slate-400" />
+                )}
+              </div>
+              <div className="flex-1">
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    const reader = new FileReader();
+                    reader.onloadend = () => {
+                      setForm((prev) => ({ ...prev, image: reader.result }));
+                    };
+                    reader.readAsDataURL(file);
+                  }}
+                  className="block w-full text-[11px] text-slate-600 file:mr-2 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:text-[11px] file:font-bold file:bg-emerald-50 file:text-emerald-700 hover:file:bg-emerald-100"
+                />
+                <p className="text-[10px] text-slate-400 mt-1">Foto fisik tampak depan toko/outlet</p>
+              </div>
+            </div>
           </div>
 
           <div>

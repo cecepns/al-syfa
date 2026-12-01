@@ -28,6 +28,11 @@ export default function AccountingFinance() {
   const [pagination, setPagination] = useState(null);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+  const [salesFilter, setSalesFilter] = useState('');
+  const [methodFilter, setMethodFilter] = useState('');
+  const [salesOptions, setSalesOptions] = useState([]);
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(10);
   const [proofModalUrl, setProofModalUrl] = useState(null);
@@ -43,9 +48,15 @@ export default function AccountingFinance() {
   });
 
   useEffect(() => {
+    request.get(API_ENDPOINTS.USERS.LIST, { role: 'sales', limit: 100 }).then((res) => {
+      setSalesOptions((res.data || []).map((u) => ({ value: String(u.id), label: u.name })));
+    }).catch(() => {});
+  }, []);
+
+  useEffect(() => {
     fetchPayments();
     fetchSummary();
-  }, [page, limit, search]);
+  }, [page, limit, search, startDate, endDate, salesFilter, methodFilter]);
 
   const fetchPayments = async () => {
     setLoading(true);
@@ -54,6 +65,10 @@ export default function AccountingFinance() {
         page,
         limit,
         search,
+        start_date: startDate || undefined,
+        end_date: endDate || undefined,
+        sales_id: salesFilter || undefined,
+        payment_method: methodFilter || undefined,
       });
       setPayments(res.data || []);
       setPagination(res.pagination);
@@ -198,19 +213,77 @@ export default function AccountingFinance() {
 
       {/* Payments History Table */}
       <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
-        <div className="p-4 border-b border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-3">
-          <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
-            Buku Kas Masuk & Riwayat Setoran
-          </h3>
-          <div className="w-full sm:w-72">
-            <SearchInput
-              value={search}
-              onChange={(val) => {
-                setSearch(val);
-                setPage(1);
-              }}
-              placeholder="Cari no bayar, faktur, toko..."
-            />
+        <div className="p-4 border-b border-slate-100 space-y-3">
+          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+            <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+              Buku Kas Masuk &amp; Riwayat Setoran (Filter Tanggal, Sales &amp; Metode)
+            </h3>
+            <div className="w-full sm:w-72">
+              <SearchInput
+                value={search}
+                onChange={(val) => {
+                  setSearch(val);
+                  setPage(1);
+                }}
+                placeholder="Cari no bayar, faktur, toko..."
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+            <div>
+              <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Dari Tanggal</label>
+              <input
+                type="date"
+                value={startDate}
+                onChange={(e) => {
+                  setStartDate(e.target.value);
+                  setPage(1);
+                }}
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-800"
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Sampai Tanggal</label>
+              <input
+                type="date"
+                value={endDate}
+                onChange={(e) => {
+                  setEndDate(e.target.value);
+                  setPage(1);
+                }}
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-800"
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Kategori Nama Sales</label>
+              <AppSelect
+                value={salesFilter}
+                onChange={(val) => {
+                  setSalesFilter(val || '');
+                  setPage(1);
+                }}
+                placeholder="Semua Sales"
+                isClearable={true}
+                options={salesOptions}
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Metode Kas</label>
+              <AppSelect
+                value={methodFilter}
+                onChange={(val) => {
+                  setMethodFilter(val || '');
+                  setPage(1);
+                }}
+                placeholder="Semua Metode"
+                isClearable={true}
+                options={[
+                  { value: 'tunai', label: 'Tunai (Cash)' },
+                  { value: 'transfer', label: 'Transfer Bank' },
+                ]}
+              />
+            </div>
           </div>
         </div>
 

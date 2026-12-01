@@ -210,6 +210,7 @@ export default function VanStockManagement() {
       sales_id: String(item.sales_id),
       product_id: String(item.product_id),
       initial_stock: Number(item.initial_stock || 0),
+      sold_stock: Number(item.sold_stock || 0),
       stock_date: item.stock_date ? String(item.stock_date).substring(0, 10) : getTodayISO(),
       notes: '',
     });
@@ -219,8 +220,8 @@ export default function VanStockManagement() {
   const handleSubmitEdit = async (e) => {
     e.preventDefault();
     if (!editingItem) return;
-    if (Number(editForm.initial_stock) < Number(editingItem.sold_stock || 0)) {
-      toast.error(`Stok awal tidak boleh kurang dari jumlah terjual (${editingItem.sold_stock})`);
+    if (Number(editForm.initial_stock) < Number(editForm.sold_stock || 0)) {
+      toast.error(`Stok awal (${editForm.initial_stock}) tidak boleh kurang dari jumlah terjual (${editForm.sold_stock || 0})`);
       return;
     }
 
@@ -230,6 +231,7 @@ export default function VanStockManagement() {
         sales_id: Number(editForm.sales_id),
         product_id: Number(editForm.product_id),
         initial_stock: Number(editForm.initial_stock),
+        sold_stock: Number(editForm.sold_stock || 0),
         stock_date: editForm.stock_date,
         notes: editForm.notes || undefined,
       });
@@ -679,23 +681,17 @@ export default function VanStockManagement() {
                 value={editForm.product_id}
                 onChange={(val) => setEditForm({ ...editForm, product_id: val || '' })}
                 options={productOptions}
-                isDisabled={Number(editingItem.sold_stock || 0) > 0}
               />
-              {Number(editingItem.sold_stock || 0) > 0 && (
-                <p className="text-[10px] text-amber-600 mt-1">
-                  Produk tidak dapat diubah karena sudah ada {editingItem.sold_stock} unit terjual.
-                </p>
-              )}
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
                 <label className="block font-bold text-slate-700 uppercase tracking-wider mb-1">
                   Jumlah Stok Awal *
                 </label>
                 <input
                   type="number"
-                  min={Number(editingItem.sold_stock || 0)}
+                  min={0}
                   required
                   value={editForm.initial_stock}
                   onChange={(e) =>
@@ -705,12 +701,29 @@ export default function VanStockManagement() {
                 />
               </div>
 
+              <div>
+                <label className="block font-bold text-slate-700 uppercase tracking-wider mb-1">
+                  Stok Terjual (Order) *
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={Number(editForm.initial_stock || 0)}
+                  required
+                  value={editForm.sold_stock ?? 0}
+                  onChange={(e) =>
+                    setEditForm({ ...editForm, sold_stock: Number(e.target.value) })
+                  }
+                  className="w-full rounded-xl border border-slate-200 p-2.5 text-blue-700 font-extrabold"
+                />
+              </div>
+
               <div className="bg-slate-50 rounded-xl p-2.5 border border-slate-200 flex flex-col justify-center">
                 <span className="text-[10px] text-slate-500">
-                  Terjual: <strong>{editingItem.sold_stock || 0} {editingItem.unit}</strong>
+                  Sisa Stok Fisik Baru:
                 </span>
                 <span className="text-xs font-black text-emerald-700 mt-0.5">
-                  Sisa Baru: {Math.max(0, Number(editForm.initial_stock || 0) - Number(editingItem.sold_stock || 0))} {editingItem.unit}
+                  {Math.max(0, Number(editForm.initial_stock || 0) - Number(editForm.sold_stock || 0))} {editingItem.unit}
                 </span>
               </div>
             </div>
@@ -760,8 +773,8 @@ export default function VanStockManagement() {
         title={deleteMode === 'group' ? 'Hapus Seluruh Alokasi Sales' : 'Hapus Data Stok Produk'}
         message={
           deleteMode === 'group'
-            ? `Hapus semua item stok milik "${deleteTarget?.sales_name || ''}" tanggal ${formatDateID(deleteTarget?.stock_date)}? Sisa stok akan otomatis dikembalikan ke gudang utama.`
-            : `Hapus data stok "${deleteTarget?.product_name || ''}" milik "${deleteTarget?.sales_name || ''}" (${deleteTarget?.current_stock || 0} ${deleteTarget?.unit || 'Pack'})? Stok akan dikembalikan ke gudang utama.`
+            ? `Hapus semua item stok milik "${deleteTarget?.sales_name || ''}" tanggal ${formatDateID(deleteTarget?.stock_date)} (termasuk catatan terjual jika ada)? Sisa stok fisik akan otomatis dikembalikan ke gudang utama.`
+            : `Hapus data stok "${deleteTarget?.product_name || ''}" milik "${deleteTarget?.sales_name || ''}" (sisa ${deleteTarget?.current_stock || 0}, terjual ${deleteTarget?.sold_stock || 0} ${deleteTarget?.unit || 'Pack'})? Sisa stok akan dikembalikan ke gudang utama.`
         }
       />
     </AdminLayout>

@@ -12,16 +12,21 @@ import {
   Banknote,
   Clock,
   Store,
-  Package
+  Package,
+  Edit2,
+  History,
+  X
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import toast from 'react-hot-toast';
 import MobileLayout from '../../components/layout/MobileLayout';
 import ReceiptModal from '../../components/common/ReceiptModal';
+import ConfirmDialog from '../../components/common/ConfirmDialog';
 import AppSelect from '../../components/common/AppSelect';
 import DebouncedAsyncSelect from '../../components/common/DebouncedAsyncSelect';
 import { request } from '../../utils/request';
 import { API_ENDPOINTS, getStorageUrl } from '../../utils/endpoints';
+import { formatDateID } from '../../utils/dateFormat';
 
 export default function OrderCapture() {
   const [searchParams] = useSearchParams();
@@ -49,9 +54,85 @@ export default function OrderCapture() {
   const [createdOrder, setCreatedOrder] = useState(null);
   const [receiptOpen, setReceiptOpen] = useState(false);
 
+  // Order History, Edit & Delete States
+  const [activeTab, setActiveTab] = useState('create'); // 'create' | 'history'
+  const [recentOrders, setRecentOrders] = useState([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [editingOrderId, setEditingOrderId] = useState(null);
+  const [editingInvoiceNumber, setEditingInvoiceNumber] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+
   useEffect(() => {
     fetchInitialData();
+    fetchMyOrders();
   }, []);
+
+  const fetchMyOrders = async () => {
+    setHistoryLoading(true);
+    try {
+      const res = await request.get(API_ENDPOINTS.ORDERS.LIST, {
+        sales_id: user.id,
+        limit: 25,
+      });
+      setRecentOrders(res.data || []);
+    } catch (err) {
+      console.warn(err);
+    } finally {
+      setHistoryLoading(false);
+    }
+  };
+
+  const handleStartEditOrder = async (orderRow) => {
+    try {
+      const res = await request.get(API_ENDPOINTS.ORDERS.DETAIL(orderRow.id));
+      const detail = res.data;
+      if (!detail) return;
+      setEditingOrderId(detail.id);
+      setEditingInvoiceNumber(detail.invoice_number || '');
+      setSelectedCustomerId(String(detail.customer_id));
+      setSelectedPromoId(detail.promo_id ? String(detail.promo_id) : '');
+      setPaymentMethod(detail.payment_method || 'tunai');
+      setDueDate(detail.due_date ? String(detail.due_date).substring(0, 10) : '');
+      setNotes(detail.notes || '');
+      setCart(
+        (detail.items || []).map((it) => ({
+          product_id: it.product_id,
+          name: it.product_name,
+          price: Number(it.price),
+          unit: it.unit || 'pack',
+          qty: Number(it.qty),
+          stock: vanStocks[it.product_id] ?? 100,
+        }))
+      );
+      setActiveTab('create');
+      toast.success(`Mode Edit Order ${detail.invoice_number} aktif`);
+    } catch (err) {
+      toast.error(err.message || 'Gagal memuat detail order');
+    }
+  };
+
+  const handleCancelEditOrder = () => {
+    setEditingOrderId(null);
+    setEditingInvoiceNumber('');
+    setCart([]);
+    setNotes('');
+    setSelectedPromoId('');
+  };
+
+  const handleConfirmDeleteOrder = async () => {
+    if (!deleteTarget) return;
+    try {
+      await request.del(API_ENDPOINTS.ORDERS.DELETE(deleteTarget.id));
+      toast.success(`Order ${deleteTarget.invoice_number} dihapus & stok kendaraan dikembalikan`);
+      setDeleteOpen(false);
+      setDeleteTarget(null);
+      fetchMyOrders();
+      fetchInitialData();
+    } catch (err) {
+      toast.error(err.message || 'Gagal menghapus order');
+    }
+  };
 
   const fetchInitialData = async () => {
     try {
@@ -175,24 +256,28 @@ export default function OrderCapture() {
         })),
       };
 
-      const res = await request.post(API_ENDPOINTS.ORDERS.CREATE, payload);
-
-      // Trigger Celebration Confetti!
-      try {
-        confetti({
-          particleCount: 80,
-          spread: 70,
-          origin: { y: 0.6 },
-        });
-      } catch (e) {}
-
-      toast.success('Pesanan berhasil dibuat & faktur diterbitkan!');
+      let res;
+      if (editingOrderId) {
+        res = await request.put(API_ENDPOINTS.ORDERS.UPDATE(editingOrderId), payload);
+        toast.success(`Order ${editingInvoiceNumber || ''} berhasil diperbarui!`);
+      } else {
+        res = await request.post(API_ENDPOINTS.ORDERS.CREATE, payload);
+        // Trigger Celebration Confetti!
+        try {
+          confetti({
+            particleCount: 80,
+            spread: 70,
+            origin: { y: 0.6 },
+          });
+        } catch (e) {}
+        toast.success('Pesanan berhasil dibuat & faktur diterbitkan!');
+      }
 
       // Find customer info for receipt
       const custObj = customers.find((c) => String(c.id) === String(selectedCustomerId));
 
       setCreatedOrder({
-        invoice_number: res.data.invoice_number,
+        invoice_number: res.data?.invoice_number || editingInvoiceNumber,
         order_date: new Date().toISOString().split('T')[0],
         sales_name: user.name,
         customer_name: custObj?.name || 'Toko Pelanggan',
@@ -209,14 +294,18 @@ export default function OrderCapture() {
         grandTotal: grandTotal,
         grand_total: grandTotal,
         payment_method: paymentMethod,
-        paid_amount: res.data.paid_amount,
-        payment_status: res.data.payment_status,
+        paid_amount: res.data?.paid_amount ?? (paymentMethod === 'tunai' ? grandTotal : 0),
+        payment_status: res.data?.payment_status ?? (paymentMethod === 'tunai' ? 'lunas' : 'belum_lunas'),
       });
 
       setReceiptOpen(true);
       setCart([]);
+      setEditingOrderId(null);
+      setEditingInvoiceNumber('');
+      fetchMyOrders();
+      fetchInitialData();
     } catch (err) {
-      toast.error(err.message || 'Gagal membuat pesanan');
+      toast.error(err.message || 'Gagal menyimpan pesanan');
     } finally {
       setSubmitting(false);
     }
@@ -224,6 +313,108 @@ export default function OrderCapture() {
 
   return (
     <MobileLayout title="Pencatatan Pesanan (Order Capturing)" showBack={true}>
+      {/* Tabs: Buat Order vs Riwayat Order (Edit/Hapus Salah Input) */}
+      <div className="flex bg-white rounded-2xl p-1 border border-slate-200 shadow-sm mb-4 text-xs">
+        <button
+          type="button"
+          onClick={() => setActiveTab('create')}
+          className={`flex-1 py-2 px-3 rounded-xl font-bold flex items-center justify-center gap-1.5 transition-all ${
+            activeTab === 'create' ? 'bg-emerald-600 text-white shadow' : 'text-slate-600 hover:bg-slate-50'
+          }`}
+        >
+          <ShoppingCart className="h-3.5 w-3.5" />
+          <span>{editingOrderId ? `Edit ${editingInvoiceNumber}` : 'Buat Order Baru'}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab('history');
+            fetchMyOrders();
+          }}
+          className={`flex-1 py-2 px-3 rounded-xl font-bold flex items-center justify-center gap-1.5 transition-all ${
+            activeTab === 'history' ? 'bg-slate-900 text-white shadow' : 'text-slate-600 hover:bg-slate-50'
+          }`}
+        >
+          <History className="h-3.5 w-3.5" />
+          <span>Riwayat / Edit Order ({recentOrders.length})</span>
+        </button>
+      </div>
+
+      {editingOrderId && activeTab === 'create' && (
+        <div className="bg-amber-50 border border-amber-300 rounded-2xl p-3 mb-4 flex items-center justify-between gap-2 text-xs text-amber-900">
+          <div>
+            <p className="font-bold">Sedang Mengedit Order: {editingInvoiceNumber}</p>
+            <p className="text-[11px] text-amber-800">Ubah item/jumlah lalu simpan untuk memperbarui faktur &amp; stok kendaraan.</p>
+          </div>
+          <button
+            type="button"
+            onClick={handleCancelEditOrder}
+            className="p-1.5 rounded-lg bg-white border border-amber-300 text-amber-800 hover:bg-amber-100"
+            title="Batalkan Mode Edit"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
+      {activeTab === 'history' ? (
+        <div className="space-y-3 pb-6">
+          {historyLoading ? (
+            <div className="bg-white rounded-2xl p-8 text-center text-xs text-slate-400">Memuat riwayat order...</div>
+          ) : recentOrders.length > 0 ? (
+            recentOrders.map((ord) => (
+              <div key={ord.id} className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm space-y-2.5 text-xs">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <span className="font-mono text-[10px] font-bold text-slate-400">{ord.invoice_number}</span>
+                    <h4 className="font-extrabold text-slate-900 text-sm">{ord.customer_name}</h4>
+                    <p className="text-[11px] text-slate-500">
+                      {formatDateID(ord.order_date)} • {ord.total_items || 0} item •{' '}
+                      <span className="uppercase font-semibold">{ord.payment_method}</span>
+                    </p>
+                  </div>
+                  <div className="text-right">
+                    <span className="text-sm font-black text-emerald-700 font-mono block">
+                      Rp {Number(ord.grand_total || 0).toLocaleString('id-ID')}
+                    </span>
+                    <span className={`inline-block mt-1 text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
+                      ord.payment_status === 'lunas' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                    }`}>
+                      {ord.payment_status?.replace('_', ' ')}
+                    </span>
+                  </div>
+                </div>
+
+                {ord.status !== 'cancelled' && ord.status !== 'rejected' && (
+                  <div className="flex gap-2 pt-2 border-t border-slate-100">
+                    <button
+                      type="button"
+                      onClick={() => handleStartEditOrder(ord)}
+                      className="flex-1 py-2 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold flex items-center justify-center gap-1.5"
+                    >
+                      <Edit2 className="h-3.5 w-3.5" /> Edit Order
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDeleteTarget(ord);
+                        setDeleteOpen(true);
+                      }}
+                      className="flex-1 py-2 px-3 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold flex items-center justify-center gap-1.5"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" /> Hapus Order
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))
+          ) : (
+            <div className="bg-white rounded-2xl p-8 text-center text-xs text-slate-400">
+              Belum ada riwayat pesanan yang Anda catat.
+            </div>
+          )}
+        </div>
+      ) : (
       <form onSubmit={handleSubmitOrder} className="space-y-4">
         {/* Customer Select */}
         <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-100">
@@ -462,10 +653,17 @@ export default function OrderCapture() {
             className="w-full mt-3 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-white font-black text-xs shadow-lg shadow-emerald-900/50 transition-all flex items-center justify-center gap-2 disabled:opacity-50"
           >
             <Printer className="h-4 w-4" />
-            <span>{submitting ? 'Memproses Pesanan...' : 'Simpan Order & Cetak Struk (Nota)'}</span>
+            <span>
+              {submitting
+                ? 'Memproses Pesanan...'
+                : editingOrderId
+                ? `Simpan Perubahan (${editingInvoiceNumber})`
+                : 'Simpan Order & Cetak Struk (Nota)'}
+            </span>
           </button>
         </div>
       </form>
+      )}
 
       {/* Mini Bluetooth Printer Receipt Modal */}
       <ReceiptModal
@@ -475,6 +673,17 @@ export default function OrderCapture() {
           navigate('/sales');
         }}
         order={createdOrder}
+      />
+
+      <ConfirmDialog
+        isOpen={deleteOpen}
+        onClose={() => {
+          setDeleteOpen(false);
+          setDeleteTarget(null);
+        }}
+        onConfirm={handleConfirmDeleteOrder}
+        title="Hapus Kesalahan Input Order"
+        message={`Hapus faktur ${deleteTarget?.invoice_number || ''} (${deleteTarget?.customer_name || ''})? Stok kendaraan akan otomatis dikembalikan.`}
       />
     </MobileLayout>
   );

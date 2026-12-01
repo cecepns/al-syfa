@@ -26,6 +26,9 @@ export default function SalesAllowances() {
   const [todayAllowance, setTodayAllowance] = useState(null);
   const [loading, setLoading] = useState(true);
   const [claiming, setClaiming] = useState(false);
+  const [claimNote, setClaimNote] = useState('Klaim tunjangan operasional harian sales');
+  const [bbmAmount, setBbmAmount] = useState(20000);
+  const [motorAmount, setMotorAmount] = useState(10000);
 
   const todayStr = getTodayISO();
   const currentMonthStr = getCurrentMonthISO();
@@ -78,12 +81,13 @@ export default function SalesAllowances() {
   const handleClaimToday = async () => {
     setClaiming(true);
     try {
+      const totalClaim = Number(bbmAmount || 0) + Number(motorAmount || 0);
       await request.post(API_ENDPOINTS.ALLOWANCES.CLAIM, {
-        bbm_amount: 20000,
-        motor_rent_amount: 10000,
-        notes: 'Klaim tunjangan operasional harian sales',
+        bbm_amount: Number(bbmAmount || 0),
+        motor_rent_amount: Number(motorAmount || 0),
+        notes: claimNote || 'Klaim tunjangan operasional harian sales',
       });
-      toast.success('Tunjangan hari ini Rp 30.000 berhasil dicatat!');
+      toast.success(`Klaim tunjangan hari ini Rp ${totalClaim.toLocaleString('id-ID')} berhasil diajukan!`);
       fetchData();
     } catch (err) {
       toast.error(err.message || 'Gagal mencatat klaim tunjangan');
@@ -163,21 +167,58 @@ export default function SalesAllowances() {
               <div className="flex items-center gap-2 text-xs">
                 <CheckCircle2 className="h-4 w-4 text-emerald-300 shrink-0" />
                 <div>
-                  <p className="font-bold text-white">Tunjangan Hari Ini Tercatat</p>
-                  <p className="text-[10px] text-emerald-200">Tercatat otomatis saat absen masuk</p>
+                  <p className="font-bold text-white">Klaim Tunjangan Hari Ini Tercatat</p>
+                  <p className="text-[10px] text-emerald-200">{todayAllowance.notes || 'Tercatat pada sistem operasional'}</p>
                 </div>
               </div>
-              <span className="text-xs font-bold text-emerald-200 font-mono">Rp 30.000</span>
+              <span className="text-xs font-bold text-emerald-200 font-mono">
+                Rp {Number(todayAllowance.total_amount || 30000).toLocaleString('id-ID')}
+              </span>
             </div>
           ) : (
-            <button
-              onClick={handleClaimToday}
-              disabled={claiming}
-              className="w-full bg-amber-400 hover:bg-amber-300 active:bg-amber-500 text-slate-900 font-bold py-2.5 px-4 rounded-xl text-xs transition-all flex items-center justify-center gap-2 shadow-lg shadow-amber-400/20 disabled:opacity-60"
-            >
-              <Wallet className="h-4 w-4" />
-              <span>{claiming ? 'Memproses Klaim...' : 'Catat Tunjangan Hari Ini'}</span>
-            </button>
+            <div className="space-y-2.5">
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[10px] font-bold text-emerald-200 mb-1">Uang BBM (Rp)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={bbmAmount}
+                    onChange={(e) => setBbmAmount(Number(e.target.value))}
+                    className="w-full rounded-xl bg-emerald-950/60 border border-emerald-500/30 px-2.5 py-1.5 text-xs font-bold text-white focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-emerald-200 mb-1">Sewa Motor (Rp)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={motorAmount}
+                    onChange={(e) => setMotorAmount(Number(e.target.value))}
+                    className="w-full rounded-xl bg-emerald-950/60 border border-emerald-500/30 px-2.5 py-1.5 text-xs font-bold text-white focus:outline-none"
+                  />
+                </div>
+              </div>
+              <input
+                type="text"
+                value={claimNote}
+                onChange={(e) => setClaimNote(e.target.value)}
+                placeholder="Catatan klaim tunjangan..."
+                className="w-full rounded-xl bg-emerald-950/60 border border-emerald-500/30 px-2.5 py-1.5 text-[11px] text-white placeholder-emerald-300/60 focus:outline-none"
+              />
+              <button
+                onClick={handleClaimToday}
+                disabled={claiming}
+                className="w-full bg-amber-400 hover:bg-amber-300 active:bg-amber-500 text-slate-900 font-bold py-2.5 px-4 rounded-xl text-xs transition-all flex items-center justify-center gap-2 shadow-lg shadow-amber-400/20 disabled:opacity-60"
+              >
+                <Wallet className="h-4 w-4" />
+                <span>
+                  {claiming
+                    ? 'Memproses Klaim...'
+                    : `Claim Tunjangan Hari Ini (Rp ${(Number(bbmAmount || 0) + Number(motorAmount || 0)).toLocaleString('id-ID')})`}
+                </span>
+              </button>
+            </div>
           )}
         </div>
       </div>

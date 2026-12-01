@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Package, Plus, Edit2, Trash2, Tag, Layers } from 'lucide-react';
+import { Package, Plus, Edit2, Trash2, Tag, Layers, ImagePlus, RotateCcw } from 'lucide-react';
 import toast from 'react-hot-toast';
 import AdminLayout from '../../components/layout/AdminLayout';
 import Modal from '../../components/common/Modal';
@@ -39,12 +39,17 @@ export default function Products() {
     unit: 'pack',
     price: 15000,
     warehouse_stock: 100,
+    image: '',
     description: ''
   });
 
   // Delete Confirm State
   const [deleteId, setDeleteId] = useState(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
+
+  // Clear Warehouse Stock Confirm State
+  const [clearStockTarget, setClearStockTarget] = useState(null);
+  const [clearStockOpen, setClearStockOpen] = useState(false);
 
   // Quick Price Update State
   const [pricingModalOpen, setPricingModalOpen] = useState(false);
@@ -149,6 +154,7 @@ export default function Products() {
       unit: 'pack',
       price: 15000,
       warehouse_stock: 100,
+      image: '',
       description: '',
     });
     setModalOpen(true);
@@ -163,9 +169,33 @@ export default function Products() {
       unit: p.unit,
       price: p.price,
       warehouse_stock: p.warehouse_stock,
+      image: p.image || '',
       description: p.description || '',
     });
     setModalOpen(true);
+  };
+
+  const handleImageUpload = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      setForm((prev) => ({ ...prev, image: reader.result }));
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleClearWarehouseStock = async () => {
+    if (!clearStockTarget) return;
+    try {
+      await request.put(API_ENDPOINTS.PRODUCTS.CLEAR_STOCK(clearStockTarget.id));
+      toast.success(`Stok gudang untuk "${clearStockTarget.name}" berhasil dihapus/dikosongkan`);
+      setClearStockOpen(false);
+      setClearStockTarget(null);
+      fetchProducts();
+    } catch (err) {
+      toast.error(err.message || 'Gagal menghapus stok gudang');
+    }
   };
 
   const handleSubmitForm = async (e) => {
@@ -351,6 +381,17 @@ export default function Products() {
                     </td>
                     <td className="px-5 py-3.5 text-right space-x-1.5 whitespace-nowrap">
                       <button
+                        onClick={() => {
+                          setClearStockTarget(p);
+                          setClearStockOpen(true);
+                        }}
+                        disabled={Number(p.warehouse_stock || 0) <= 0}
+                        className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:text-amber-600 hover:bg-amber-50 disabled:opacity-40"
+                        title="Hapus / Kosongkan Stok Gudang"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                      </button>
+                      <button
                         onClick={() => handleOpenPricing(p)}
                         className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:text-emerald-600 hover:bg-emerald-50"
                         title="Ubah Harga Jual"
@@ -484,6 +525,34 @@ export default function Products() {
               onChange={(e) => setForm({ ...form, warehouse_stock: e.target.value })}
               className="w-full rounded-xl border border-slate-200 p-2.5 text-slate-800"
             />
+          </div>
+
+          <div>
+            <label className="block font-bold text-slate-700 uppercase tracking-wider mb-1">
+              Foto Produk Katalog
+            </label>
+            <div className="flex items-center gap-3 p-2.5 rounded-xl border border-dashed border-slate-300 bg-slate-50/70">
+              <div className="h-14 w-14 rounded-xl bg-white border border-slate-200 overflow-hidden flex items-center justify-center shrink-0">
+                {form.image ? (
+                  <img
+                    src={form.image.startsWith('data:') ? form.image : getStorageUrl(form.image)}
+                    alt="Preview Produk"
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <ImagePlus className="h-5 w-5 text-slate-400" />
+                )}
+              </div>
+              <div className="flex-1">
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={handleImageUpload}
+                  className="block w-full text-[11px] text-slate-600 file:mr-2 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:text-[11px] file:font-bold file:bg-emerald-50 file:text-emerald-700 hover:file:bg-emerald-100"
+                />
+                <p className="text-[10px] text-slate-400 mt-1">Foto tampil di katalog Admin, Owner &amp; Sales</p>
+              </div>
+            </div>
           </div>
 
           <div>
@@ -637,6 +706,18 @@ export default function Products() {
         onConfirm={handleDelete}
         title="Hapus Produk"
         message="Apakah Anda yakin ingin menghapus produk ini dari katalog?"
+      />
+
+      {/* Clear Warehouse Stock Confirm */}
+      <ConfirmDialog
+        isOpen={clearStockOpen}
+        onClose={() => {
+          setClearStockOpen(false);
+          setClearStockTarget(null);
+        }}
+        onConfirm={handleClearWarehouseStock}
+        title="Hapus / Kosongkan Stok Gudang"
+        message={`Apakah Anda yakin ingin mengosongkan stok gudang produk "${clearStockTarget?.name || ''}" menjadi 0?`}
       />
     </AdminLayout>
   );

@@ -44,6 +44,7 @@ CREATE TABLE `users` (
   `vehicle_number` VARCHAR(30) NULL,
   `work_start_time` TIME NOT NULL DEFAULT '08:00:00',
   `work_end_time` TIME NOT NULL DEFAULT '15:00:00',
+  `branch_city` VARCHAR(100) NULL DEFAULT NULL,
   `is_active` TINYINT(1) NOT NULL DEFAULT 1,
   `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
@@ -522,4 +523,19 @@ CREATE TABLE IF NOT EXISTS `branch_cities` (
   `created_by` INT NULL,
   `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 22. Management Targets (Target Bulanan Supervisor & Admin dari Owner)
+CREATE TABLE IF NOT EXISTS `management_targets` (
+  `id` INT AUTO_INCREMENT PRIMARY KEY,
+  `user_id` INT NOT NULL,
+  `month` VARCHAR(7) NOT NULL,
+  `target_rupiah` DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+  `target_pack` INT NOT NULL DEFAULT 0,
+  `notes` VARCHAR(255) NULL,
+  `created_by` INT NULL,
+  `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY `unique_mgmt_user_month` (`user_id`, `month`),
+  FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

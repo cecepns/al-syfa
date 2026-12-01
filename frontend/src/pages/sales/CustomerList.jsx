@@ -18,7 +18,9 @@ import {
   Banknote,
   Calendar,
   RefreshCw,
-  CheckCircle2
+  CheckCircle2,
+  Camera,
+  ImagePlus
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import MobileLayout from '../../components/layout/MobileLayout';
@@ -79,6 +81,7 @@ export default function CustomerList() {
     latitude: '',
     longitude: '',
     credit_limit: 5000000,
+    image: '',
     notes: ''
   });
 
@@ -272,6 +275,7 @@ export default function CustomerList() {
       latitude: geo.latitude ? geo.latitude.toFixed(6) : '',
       longitude: geo.longitude ? geo.longitude.toFixed(6) : '',
       credit_limit: 5000000,
+      image: '',
       notes: ''
     });
 
@@ -306,6 +310,7 @@ export default function CustomerList() {
       latitude: c.latitude || '',
       longitude: c.longitude || '',
       credit_limit: c.credit_limit || 5000000,
+      image: c.image || '',
       notes: c.notes || ''
     });
 
@@ -920,7 +925,6 @@ export default function CustomerList() {
                   <span>{c.address}</span>
                 </p>
 
-                {/* Keterangan Toko */}
                 {c.notes && (
                   <div className="text-[11px] text-slate-700 bg-slate-50/90 border border-slate-200/80 px-2.5 py-1.5 rounded-lg mb-2.5 flex items-start gap-1.5">
                     <FileText className="h-3.5 w-3.5 text-slate-400 shrink-0 mt-0.5" />
@@ -1251,6 +1255,44 @@ export default function CustomerList() {
               placeholder="Jl. Raya Utama No. XX..."
               className="w-full rounded-xl border border-slate-200 p-2.5 text-slate-800 focus:border-emerald-500 focus:outline-none"
             />
+          </div>
+
+          {/* Foto Fisik Toko */}
+          <div>
+            <label className="block font-bold text-slate-700 uppercase tracking-wider mb-1">
+              Foto Fisik Toko / Outlet
+            </label>
+            <div className="flex items-center gap-3 p-2.5 rounded-xl border border-dashed border-slate-300 bg-slate-50/70">
+              <div className="h-14 w-14 rounded-xl bg-white border border-slate-200 overflow-hidden flex items-center justify-center shrink-0">
+                {form.image ? (
+                  <img
+                    src={form.image.startsWith('data:') ? form.image : getStorageUrl(form.image)}
+                    alt="Foto Toko"
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <Camera className="h-5 w-5 text-slate-400" />
+                )}
+              </div>
+              <div className="flex-1">
+                <input
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    const reader = new FileReader();
+                    reader.onloadend = () => {
+                      setForm((prev) => ({ ...prev, image: reader.result }));
+                    };
+                    reader.readAsDataURL(file);
+                  }}
+                  className="block w-full text-[11px] text-slate-600 file:mr-2 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:text-[11px] file:font-bold file:bg-emerald-50 file:text-emerald-700 hover:file:bg-emerald-100"
+                />
+                <p className="text-[10px] text-slate-400 mt-1">Ambil foto langsung dari kamera HP atau galeri</p>
+              </div>
+            </div>
           </div>
 
           {/* Keterangan Toko */}

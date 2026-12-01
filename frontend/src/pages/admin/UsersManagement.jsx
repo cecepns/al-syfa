@@ -11,7 +11,10 @@ import {
   Mail,
   UserCheck,
   CheckCircle2,
-  Lock
+  Lock,
+  Eye,
+  EyeOff,
+  Building2
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import AdminLayout from '../../components/layout/AdminLayout';
@@ -33,11 +36,14 @@ export default function UsersManagement() {
   const [limit, setLimit] = useState(10);
 
   const currentUser = JSON.parse(localStorage.getItem('alsyifa_user') || '{}');
+  const isSupervisor = currentUser?.role === 'supervisor';
 
   // Form Modal State
   const [modalOpen, setModalOpen] = useState(false);
   const [editId, setEditId] = useState(null);
   const [submitting, setSubmitting] = useState(false);
+  const [showModalPassword, setShowModalPassword] = useState(false);
+  const [branches, setBranches] = useState([]);
   const [form, setForm] = useState({
     name: '',
     username: '',
@@ -45,6 +51,7 @@ export default function UsersManagement() {
     password: '',
     role: 'sales',
     phone: '',
+    branch_city: currentUser?.branch_city || '',
     vehicle_type: 'van',
     vehicle_number: '',
     work_start_time: '08:00',
@@ -55,6 +62,12 @@ export default function UsersManagement() {
   // Delete Confirm State
   const [deleteId, setDeleteId] = useState(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
+
+  useEffect(() => {
+    request.get(API_ENDPOINTS.BRANCHES.LIST).then((res) => {
+      setBranches(res.data || []);
+    }).catch(() => {});
+  }, []);
 
   useEffect(() => {
     fetchUsers();
@@ -81,6 +94,7 @@ export default function UsersManagement() {
 
   const handleOpenCreate = () => {
     setEditId(null);
+    setShowModalPassword(false);
     setForm({
       name: '',
       username: '',
@@ -88,6 +102,7 @@ export default function UsersManagement() {
       password: '',
       role: 'sales',
       phone: '',
+      branch_city: currentUser?.branch_city || '',
       vehicle_type: 'van',
       vehicle_number: '',
       work_start_time: '08:00',
@@ -99,6 +114,7 @@ export default function UsersManagement() {
 
   const handleOpenEdit = (u) => {
     setEditId(u.id);
+    setShowModalPassword(false);
     setForm({
       name: u.name,
       username: u.username,
@@ -106,6 +122,7 @@ export default function UsersManagement() {
       password: '', // leave empty if not changing
       role: u.role,
       phone: u.phone || '',
+      branch_city: u.branch_city || '',
       vehicle_type: u.vehicle_type || 'van',
       vehicle_number: u.vehicle_number || '',
       work_start_time: u.work_start_time ? u.work_start_time.substring(0, 5) : '08:00',
@@ -175,13 +192,15 @@ export default function UsersManagement() {
           </p>
         </div>
 
-        <button
-          onClick={handleOpenCreate}
-          className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-md shadow-emerald-200 transition-all"
-        >
-          <Plus className="h-4 w-4" />
-          <span>Tambah Pengguna Baru</span>
-        </button>
+        {!isSupervisor && (
+          <button
+            onClick={handleOpenCreate}
+            className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-md shadow-emerald-200 transition-all"
+          >
+            <Plus className="h-4 w-4" />
+            <span>Tambah Pengguna Baru</span>
+          </button>
+        )}
       </div>
 
       {/* Filter and Search Bar */}
@@ -307,6 +326,11 @@ export default function UsersManagement() {
                         )}
                       </td>
                       <td className="px-5 py-3.5 capitalize">
+                        {u.branch_city && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-100 text-[10px] font-bold mb-1">
+                            <Building2 className="h-3 w-3" /> {u.branch_city}
+                          </span>
+                        )}
                         {u.role === 'sales' ? (
                           <div>
                             <span className="font-bold text-slate-800 flex items-center gap-1">
@@ -318,7 +342,7 @@ export default function UsersManagement() {
                             </span>
                           </div>
                         ) : (
-                          <span className="text-slate-400 italic">Pusat / Kantor</span>
+                          !u.branch_city && <span className="text-slate-400 italic block">Pusat / Kantor</span>
                         )}
                       </td>
                       <td className="px-5 py-3.5 text-center">
@@ -329,24 +353,32 @@ export default function UsersManagement() {
                         </span>
                       </td>
                       <td className="px-5 py-3.5 text-right space-x-1.5 whitespace-nowrap">
-                        <button
-                          onClick={() => handleOpenEdit(u)}
-                          className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:text-emerald-600 hover:bg-emerald-50"
-                          title="Edit Pengguna"
-                        >
-                          <Edit2 className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          onClick={() => {
-                            setDeleteId(u.id);
-                            setDeleteOpen(true);
-                          }}
-                          disabled={isCurrent}
-                          className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:text-red-600 hover:bg-red-50 disabled:opacity-40"
-                          title="Hapus Pengguna"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                        {isSupervisor ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 text-slate-500 text-[10px] font-bold">
+                            <Lock className="h-3 w-3" /> Lihat Saja
+                          </span>
+                        ) : (
+                          <>
+                            <button
+                              onClick={() => handleOpenEdit(u)}
+                              className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:text-emerald-600 hover:bg-emerald-50"
+                              title="Edit Pengguna"
+                            >
+                              <Edit2 className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              onClick={() => {
+                                setDeleteId(u.id);
+                                setDeleteOpen(true);
+                              }}
+                              disabled={isCurrent}
+                              className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:text-red-600 hover:bg-red-50 disabled:opacity-40"
+                              title="Hapus Pengguna"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </>
+                        )}
                       </td>
                     </tr>
                   );
@@ -457,16 +489,48 @@ export default function UsersManagement() {
 
           <div>
             <label className="block font-bold text-slate-700 uppercase tracking-wider mb-1">
-              {editId ? 'Ganti Password (Kosongkan jika tidak ingin diubah)' : 'Password Login *'}
+              Cabang Kota Operasional (Isolasi Data Cabang)
             </label>
             <input
-              type="password"
-              required={!editId}
-              value={form.password}
-              onChange={(e) => setForm({ ...form, password: e.target.value })}
-              placeholder={editId ? '••••••••' : 'Masukkan password...'}
-              className="w-full rounded-xl border border-slate-200 p-2.5 text-slate-800"
+              type="text"
+              list="branch-cities-datalist"
+              value={form.branch_city}
+              disabled={currentUser?.role === 'admin' && !!currentUser?.branch_city}
+              onChange={(e) => setForm({ ...form, branch_city: e.target.value })}
+              placeholder="Contoh: Kabupaten Jombang, Kota Mojokerto, Kota Surabaya..."
+              className="w-full rounded-xl border border-slate-200 p-2.5 text-slate-800 disabled:bg-slate-100"
             />
+            <datalist id="branch-cities-datalist">
+              {branches.map((b) => (
+                <option key={b.id || b.city_name} value={b.city_name} />
+              ))}
+            </datalist>
+            <p className="text-[10px] text-slate-400 mt-1">
+              Akun Admin &amp; Sales dengan cabang yang sama hanya akan melihat data cabang kotanya sendiri (tidak mirroring).
+            </p>
+          </div>
+
+          <div>
+            <label className="block font-bold text-slate-700 uppercase tracking-wider mb-1">
+              {editId ? 'Ganti Password (Kosongkan jika tidak ingin diubah)' : 'Password Login *'}
+            </label>
+            <div className="relative">
+              <input
+                type={showModalPassword ? 'text' : 'password'}
+                required={!editId}
+                value={form.password}
+                onChange={(e) => setForm({ ...form, password: e.target.value })}
+                placeholder={editId ? '••••••••' : 'Masukkan password...'}
+                className="w-full rounded-xl border border-slate-200 p-2.5 pr-10 text-slate-800"
+              />
+              <button
+                type="button"
+                onClick={() => setShowModalPassword(!showModalPassword)}
+                className="absolute inset-y-0 right-0 flex items-center pr-3 text-slate-400 hover:text-slate-700"
+              >
+                {showModalPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            </div>
           </div>
 
           {form.role === 'sales' && (

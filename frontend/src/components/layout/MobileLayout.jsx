@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   Home,
@@ -12,19 +12,29 @@ import {
 import toast from 'react-hot-toast';
 import AttendanceReminder from '../sales/AttendanceReminder';
 import PWAInstallPrompt from '../common/PWAInstallPrompt';
+import { isFeatureEnabled, syncFeatureFlagsFromServer } from '../../utils/featureFlags';
 
 export default function MobileLayout({ children, title, showBack = false }) {
   const location = useLocation();
   const navigate = useNavigate();
   const user = JSON.parse(localStorage.getItem('alsyifa_user') || '{"name":"Sales Lapangan","role":"sales"}');
+  const [, setFlagTick] = useState(0);
 
-  const navItems = [
-    { label: 'Beranda', path: '/sales', icon: Home },
-    { label: 'Rute', path: '/sales/rute', icon: Route },
-    { label: 'Toko', path: '/sales/customers', icon: Store },
-    { label: 'Order', path: '/sales/order', icon: ShoppingCart },
-    { label: 'Stok', path: '/sales/van-stock', icon: Truck },
+  useEffect(() => {
+    syncFeatureFlagsFromServer().then(() => setFlagTick((t) => t + 1));
+  }, []);
+
+  const allNavItems = [
+    { label: 'Beranda', path: '/sales', icon: Home, featureKey: null },
+    { label: 'Rute', path: '/sales/rute', icon: Route, featureKey: 'routes' },
+    { label: 'Toko', path: '/sales/customers', icon: Store, featureKey: 'customers' },
+    { label: 'Order', path: '/sales/order', icon: ShoppingCart, featureKey: 'orders' },
+    { label: 'Stok', path: '/sales/van-stock', icon: Truck, featureKey: 'van_stock' },
   ];
+
+  const navItems = allNavItems.filter(
+    (item) => !item.featureKey || user.role !== 'sales' || isFeatureEnabled('sales', item.featureKey)
+  );
 
   const handleLogout = () => {
     localStorage.removeItem('alsyifa_token');

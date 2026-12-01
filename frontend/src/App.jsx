@@ -33,12 +33,14 @@ import Promotions from './pages/admin/Promotions';
 import AttendanceMonitor from './pages/admin/AttendanceMonitor';
 import UsersManagement from './pages/admin/UsersManagement';
 import OperationalAllowancesAdmin from './pages/admin/OperationalAllowances';
+import ManagementTargets from './pages/admin/ManagementTargets';
 
 // Owner Pages
 import OwnerDashboard from './pages/owner/OwnerDashboard';
 import OwnerBranchReport from './pages/owner/OwnerBranchReport';
 import OwnerGrowthAnalytics from './pages/owner/OwnerGrowthAnalytics';
 import OwnerCityTargets from './pages/owner/OwnerCityTargets';
+import OwnerFeatureControl from './pages/owner/OwnerFeatureControl';
 
 // Route Guards
 function ProtectedRoute({ children, allowedRoles }) {
@@ -312,6 +314,14 @@ export default function App() {
             </ProtectedRoute>
           }
         />
+        <Route
+          path="/admin/management-targets"
+          element={
+            <ProtectedRoute allowedRoles={['admin', 'supervisor', 'owner']}>
+              <ManagementTargets />
+            </ProtectedRoute>
+          }
+        />
 
         {/* Dedicated Owner Routes */}
         <Route
@@ -335,6 +345,22 @@ export default function App() {
           element={
             <ProtectedRoute allowedRoles={['owner', 'admin']}>
               <OwnerCityTargets />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/owner/target-manajemen"
+          element={
+            <ProtectedRoute allowedRoles={['owner']}>
+              <ManagementTargets />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/owner/fitur"
+          element={
+            <ProtectedRoute allowedRoles={['owner']}>
+              <OwnerFeatureControl />
             </ProtectedRoute>
           }
         />
