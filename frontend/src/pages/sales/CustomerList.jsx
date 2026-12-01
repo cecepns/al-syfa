@@ -30,6 +30,7 @@ import Modal from '../../components/common/Modal';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
 import ReceiptModal from '../../components/common/ReceiptModal';
 import AppSelect from '../../components/common/AppSelect';
+import MapPicker from '../../components/common/MapPicker';
 import { request } from '../../utils/request';
 import { API_ENDPOINTS, getStorageUrl } from '../../utils/endpoints';
 import { useGeolocation } from '../../hooks/useGeolocation';
@@ -1309,24 +1310,45 @@ export default function CustomerList() {
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block font-bold text-slate-700 uppercase tracking-wider mb-1">Latitude GPS</label>
-              <input
-                type="text"
-                value={form.latitude}
-                onChange={(e) => setForm({ ...form, latitude: e.target.value })}
-                className="w-full rounded-xl border border-slate-200 p-2 text-slate-800 font-mono text-[11px]"
-              />
-            </div>
-            <div>
-              <label className="block font-bold text-slate-700 uppercase tracking-wider mb-1">Longitude GPS</label>
-              <input
-                type="text"
-                value={form.longitude}
-                onChange={(e) => setForm({ ...form, longitude: e.target.value })}
-                className="w-full rounded-xl border border-slate-200 p-2 text-slate-800 font-mono text-[11px]"
-              />
+          <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-2.5">
+            <label className="block font-bold text-slate-700 uppercase tracking-wider">
+              Titik Lokasi Peta Toko (GPS &amp; Geser Marker)
+            </label>
+            <MapPicker
+              latitude={form.latitude}
+              longitude={form.longitude}
+              onChange={(lat, lng) => setForm((prev) => ({ ...prev, latitude: lat, longitude: lng }))}
+              onUseGps={() => {
+                if (geo.refresh) geo.refresh();
+                if (geo.latitude && geo.longitude) {
+                  setForm((prev) => ({
+                    ...prev,
+                    latitude: geo.latitude.toFixed(6),
+                    longitude: geo.longitude.toFixed(6),
+                  }));
+                  toast.success('Titik GPS saat ini diterapkan');
+                }
+              }}
+            />
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block font-bold text-slate-700 uppercase tracking-wider mb-1">Latitude GPS</label>
+                <input
+                  type="text"
+                  value={form.latitude}
+                  onChange={(e) => setForm({ ...form, latitude: e.target.value })}
+                  className="w-full rounded-xl border border-slate-200 bg-white p-2 text-slate-800 font-mono text-[11px]"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 uppercase tracking-wider mb-1">Longitude GPS</label>
+                <input
+                  type="text"
+                  value={form.longitude}
+                  onChange={(e) => setForm({ ...form, longitude: e.target.value })}
+                  className="w-full rounded-xl border border-slate-200 bg-white p-2 text-slate-800 font-mono text-[11px]"
+                />
+              </div>
             </div>
           </div>
 
