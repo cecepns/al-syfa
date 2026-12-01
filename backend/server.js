@@ -208,6 +208,50 @@ function normalizeBranchCore(cityName) {
   return cityName.replace(/^(kabupaten|kab\.?|kota)\s+/i, '').trim().toLowerCase();
 }
 
+async function getUserBranchCity(reqUser) {
+  if (!reqUser || !reqUser.id) return null;
+  try {
+    const [rows] = await pool.query('SELECT branch_city FROM users WHERE id = ? LIMIT 1', [reqUser.id]);
+    const val = rows[0]?.branch_city;
+    return val && String(val).trim() ? String(val).trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+async function getAdminBranchScope(reqUser) {
+  if (!reqUser || reqUser.role !== 'admin') return null;
+  const branchCity = await getUserBranchCity(reqUser);
+  if (!branchCity) return null;
+  const core = normalizeBranchCore(branchCity);
+  return { branchCity, likePattern: `%${core || branchCity.toLowerCase()}%` };
+}
+
+function buildSalesBranchCondition(aliasU, branchScope) {
+  if (!branchScope) return { sql: '', params: [] };
+  const p = branchScope.likePattern;
+  return {
+    sql: ` AND (
+      LOWER(IFNULL(${aliasU}.branch_city, '')) LIKE ?
+      OR (${aliasU}.branch_city IS NULL AND EXISTS (SELECT 1 FROM routes r_br WHERE r_br.sales_id = ${aliasU}.id AND LOWER(IFNULL(r_br.regency_name, '')) LIKE ?))
+      OR (${aliasU}.branch_city IS NULL AND EXISTS (SELECT 1 FROM customers c_br WHERE c_br.sales_id = ${aliasU}.id AND LOWER(IFNULL(c_br.regency_name, '')) LIKE ?))
+    )`,
+    params: [p, p, p]
+  };
+}
+
+function buildCustomerBranchCondition(aliasC, branchScope) {
+  if (!branchScope) return { sql: '', params: [] };
+  const p = branchScope.likePattern;
+  return {
+    sql: ` AND (
+      LOWER(IFNULL(${aliasC}.regency_name, '')) LIKE ?
+      OR EXISTS (SELECT 1 FROM users u_cbr WHERE u_cbr.id = ${aliasC}.sales_id AND LOWER(IFNULL(u_cbr.branch_city, '')) LIKE ?)
+    )`,
+    params: [p, p]
+  };
+}
+
 // Authentication Middleware
 function authenticateToken(req, res, next) {
   const authHeader = req.headers['authorization'];
@@ -599,6 +643,70 @@ app.get('/api/auth/profile', authenticateToken, async (req, res) => {
       return errorResponse(res, 'User tidak ditemukan', 404);
     }
     return successResponse(res, users[0]);
+  } catch (err) {
+    return errorResponse(res, err.message, 500);
+  }
+});
+
+const DEFAULT_FEATURE_FLAGS = {
+  sales: { attendance: true, routes: true, customers: true, orders: true, van_stock: true, promos: true, allowances: true, targets: true },
+  supervisor: { dashboard: true, targets: true, tracking: true, routes: true, orders: true, reports: true, customers: true, promotions: true, attendance: true, users: true },
+  admin: { dashboard: true, deposits: true, targets: true, tracking: true, routes: true, orders: true, allowances: true, reports: true, accounting: true, customers: true, products: true, van_stocks: true, promotions: true, attendance: true, users: true },
+};
+
+async function getRoleFeatureFlags() {
+  try {
+    const [rows] = await pool.query("SELECT setting_value FROM company_settings WHERE setting_key = 'role_feature_flags' LIMIT 1");
+    if (rows.length > 0 && rows[0].setting_value) {
+      const parsed = JSON.parse(rows[0].setting_value);
+      return {
+        sales: { ...DEFAULT_FEATURE_FLAGS.sales, ...(parsed.sales || {}) },
+        supervisor: { ...DEFAULT_FEATURE_FLAGS.supervisor, ...(parsed.supervisor || {}) },
+        admin: { ...DEFAULT_FEATURE_FLAGS.admin, ...(parsed.admin || {}) },
+      };
+    }
+  } catch (e) {
+    // ignore parse error
+  }
+  return JSON.parse(JSON.stringify(DEFAULT_FEATURE_FLAGS));
+}
+
+// GET /api/settings/feature-flags
+app.get('/api/settings/feature-flags', authenticateToken, async (req, res) => {
+  try {
+    const flags = await getRoleFeatureFlags();
+    return successResponse(res, {
+      flags,
+      my_role_flags: flags[req.user.role] || null
+    });
+  } catch (err) {
+    return errorResponse(res, err.message, 500);
+  }
+});
+
+// PUT /api/owner/feature-flags
+app.put('/api/owner/feature-flags', authenticateToken, async (req, res) => {
+  try {
+    if (req.user.role !== 'owner') {
+      return errorResponse(res, 'Hanya akun Owner yang dapat mengatur kontrol fitur sistem', 403);
+    }
+    const incoming = req.body?.flags || req.body || {};
+    const current = await getRoleFeatureFlags();
+    const updated = {
+      sales: { ...current.sales, ...(incoming.sales || {}) },
+      supervisor: { ...current.supervisor, ...(incoming.supervisor || {}) },
+      admin: { ...current.admin, ...(incoming.admin || {}) }
+    };
+
+    const jsonVal = JSON.stringify(updated);
+    const [exists] = await pool.query("SELECT id FROM company_settings WHERE setting_key = 'role_feature_flags' LIMIT 1");
+    if (exists.length > 0) {
+      await pool.query("UPDATE company_settings SET setting_value = ? WHERE setting_key = 'role_feature_flags'", [jsonVal]);
+    } else {
+      await pool.query("INSERT INTO company_settings (setting_key, setting_value) VALUES ('role_feature_flags', ?)", [jsonVal]);
+    }
+
+    return successResponse(res, { flags: updated }, null, 'Pengaturan fitur per role berhasil disimpan');
   } catch (err) {
     return errorResponse(res, err.message, 500);
   }

@@ -17,6 +17,7 @@ export default function Products() {
     { id: 2, name: 'SNACK LAINNYA' },
   ]);
   const [pagination, setPagination] = useState(null);
+  const SHOW_WAREHOUSE_STOCK_IN_CATALOG = false;
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('');
@@ -322,14 +323,16 @@ export default function Products() {
                 <th className="px-5 py-3">Nama Produk</th>
                 <th className="px-5 py-3">Kategori</th>
                 <th className="px-5 py-3 text-right">Harga Jual</th>
-                <th className="px-5 py-3 text-center">Stok Gudang</th>
+                {SHOW_WAREHOUSE_STOCK_IN_CATALOG && (
+                  <th className="px-5 py-3 text-center">Stok Gudang</th>
+                )}
                 <th className="px-5 py-3 text-right">Aksi</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-slate-700">
               {loading ? (
                 <tr>
-                  <td colSpan={6} className="px-5 py-8 text-center text-slate-400">
+                  <td colSpan={SHOW_WAREHOUSE_STOCK_IN_CATALOG ? 6 : 5} className="px-5 py-8 text-center text-slate-400">
                     Memuat produk...
                   </td>
                 </tr>
@@ -374,23 +377,27 @@ export default function Products() {
                         <Tag className="h-3 w-3 text-slate-400 group-hover:text-emerald-500" />
                       </button>
                     </td>
-                    <td className="px-5 py-3.5 text-center font-bold">
-                      <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800">
-                        {p.warehouse_stock} {p.unit}
-                      </span>
-                    </td>
+                    {SHOW_WAREHOUSE_STOCK_IN_CATALOG && (
+                      <td className="px-5 py-3.5 text-center font-bold">
+                        <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800">
+                          {p.warehouse_stock} {p.unit}
+                        </span>
+                      </td>
+                    )}
                     <td className="px-5 py-3.5 text-right space-x-1.5 whitespace-nowrap">
-                      <button
-                        onClick={() => {
-                          setClearStockTarget(p);
-                          setClearStockOpen(true);
-                        }}
-                        disabled={Number(p.warehouse_stock || 0) <= 0}
-                        className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:text-amber-600 hover:bg-amber-50 disabled:opacity-40"
-                        title="Hapus / Kosongkan Stok Gudang"
-                      >
-                        <RotateCcw className="h-3.5 w-3.5" />
-                      </button>
+                      {SHOW_WAREHOUSE_STOCK_IN_CATALOG && (
+                        <button
+                          onClick={() => {
+                            setClearStockTarget(p);
+                            setClearStockOpen(true);
+                          }}
+                          disabled={Number(p.warehouse_stock || 0) <= 0}
+                          className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:text-amber-600 hover:bg-amber-50 disabled:opacity-40"
+                          title="Hapus / Kosongkan Stok Gudang"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                        </button>
+                      )}
                       <button
                         onClick={() => handleOpenPricing(p)}
                         className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:text-emerald-600 hover:bg-emerald-50"
@@ -514,18 +521,20 @@ export default function Products() {
             </div>
           </div>
 
-          <div>
-            <label className="block font-bold text-slate-700 uppercase tracking-wider mb-1">
-              Stok Gudang Pusat *
-            </label>
-            <input
-              type="number"
-              required
-              value={form.warehouse_stock}
-              onChange={(e) => setForm({ ...form, warehouse_stock: e.target.value })}
-              className="w-full rounded-xl border border-slate-200 p-2.5 text-slate-800"
-            />
-          </div>
+          {SHOW_WAREHOUSE_STOCK_IN_CATALOG && (
+            <div>
+              <label className="block font-bold text-slate-700 uppercase tracking-wider mb-1">
+                Stok Gudang Pusat *
+              </label>
+              <input
+                type="number"
+                required
+                value={form.warehouse_stock}
+                onChange={(e) => setForm({ ...form, warehouse_stock: e.target.value })}
+                className="w-full rounded-xl border border-slate-200 p-2.5 text-slate-800"
+              />
+            </div>
+          )}
 
           <div>
             <label className="block font-bold text-slate-700 uppercase tracking-wider mb-1">
