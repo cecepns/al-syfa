@@ -110,7 +110,7 @@ export default function VanStockManagement() {
     () =>
       productList.map((p) => ({
         value: String(p.id),
-        label: `${p.name} (Gudang: ${p.warehouse_stock} ${p.unit})`,
+        label: `${p.name} (${p.unit || 'Pack'})`,
       })),
     [productList]
   );
