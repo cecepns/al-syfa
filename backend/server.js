@@ -739,6 +739,22 @@ app.get('/api/users', authenticateToken, async (req, res) => {
       whereClause += " AND role != 'owner'";
     }
 
+    // Isolasi cabang kota untuk akun Admin agar tidak melihat admin/sales cabang lain
+    const branchScope = await getAdminBranchScope(req.user);
+    if (branchScope) {
+      whereClause += ` AND (
+        id = ?
+        OR (
+          role = 'sales' AND (
+            LOWER(IFNULL(branch_city, '')) LIKE ?
+            OR (branch_city IS NULL AND EXISTS (SELECT 1 FROM routes r_br WHERE r_br.sales_id = users.id AND LOWER(IFNULL(r_br.regency_name, '')) LIKE ?))
+            OR (branch_city IS NULL AND EXISTS (SELECT 1 FROM customers c_br WHERE c_br.sales_id = users.id AND LOWER(IFNULL(c_br.regency_name, '')) LIKE ?))
+          )
+        )
+      )`;
+      params.push(req.user.id, branchScope.likePattern, branchScope.likePattern, branchScope.likePattern);
+    }
+
     if (role) {
       whereClause += ' AND role = ?';
       params.push(role);
@@ -751,7 +767,7 @@ app.get('/api/users', authenticateToken, async (req, res) => {
     const total = countResult[0].total;
 
     const [rows] = await pool.query(
-      `SELECT id, name, username, email, role, phone, avatar, vehicle_type, vehicle_number, work_start_time, work_end_time, is_active, created_at
+      `SELECT id, name, username, email, role, phone, avatar, vehicle_type, vehicle_number, branch_city, work_start_time, work_end_time, is_active, created_at
        FROM users ${whereClause} ORDER BY id DESC LIMIT ? OFFSET ?`,
       [...params, limit, offset]
     );

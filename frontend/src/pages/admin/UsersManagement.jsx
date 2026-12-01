@@ -491,20 +491,17 @@ export default function UsersManagement() {
             <label className="block font-bold text-slate-700 uppercase tracking-wider mb-1">
               Cabang Kota Operasional (Isolasi Data Cabang)
             </label>
-            <input
-              type="text"
-              list="branch-cities-datalist"
+            <AppSelect
               value={form.branch_city}
-              disabled={currentUser?.role === 'admin' && !!currentUser?.branch_city}
-              onChange={(e) => setForm({ ...form, branch_city: e.target.value })}
-              placeholder="Contoh: Kabupaten Jombang, Kota Mojokerto, Kota Surabaya..."
-              className="w-full rounded-xl border border-slate-200 p-2.5 text-slate-800 disabled:bg-slate-100"
+              onChange={(val) => setForm({ ...form, branch_city: val || '' })}
+              isDisabled={currentUser?.role === 'admin' && !!currentUser?.branch_city}
+              isClearable={true}
+              placeholder="Pilih / cari cabang kota..."
+              options={branches.map((b) => ({
+                value: b.city_name,
+                label: b.city_name,
+              }))}
             />
-            <datalist id="branch-cities-datalist">
-              {branches.map((b) => (
-                <option key={b.id || b.city_name} value={b.city_name} />
-              ))}
-            </datalist>
             <p className="text-[10px] text-slate-400 mt-1">
               Akun Admin &amp; Sales dengan cabang yang sama hanya akan melihat data cabang kotanya sendiri (tidak mirroring).
             </p>
