@@ -2158,13 +2158,9 @@ app.post('/api/van-stocks/allocate', authenticateToken, async (req, res) => {
         return errorResponse(res, `Produk dengan ID ${pid} tidak ditemukan`, 404);
       }
       const prod = products[0];
-      if (prod.warehouse_stock < totalQty) {
-        await connection.rollback();
-        return errorResponse(res, `Stok gudang "${prod.name}" tidak mencukupi (Tersedia: ${prod.warehouse_stock}, Diminta: ${totalQty})`, 400);
-      }
 
-      // Reduce warehouse stock
-      await connection.query('UPDATE products SET warehouse_stock = warehouse_stock - ? WHERE id = ?', [totalQty, pid]);
+      // Kurangi stok gudang tanpa memblokir alokasi (karena manajemen stok gudang di-hide)
+      await connection.query('UPDATE products SET warehouse_stock = GREATEST(0, warehouse_stock - ?) WHERE id = ?', [totalQty, pid]);
 
       // Upsert into van_stocks
       const [existing] = await connection.query(
@@ -2252,28 +2248,17 @@ app.put('/api/van-stocks/:id', authenticateToken, async (req, res) => {
       return errorResponse(res, 'Kombinasi sales, produk, dan tanggal tersebut sudah ada. Silakan edit baris terkait.', 400);
     }
 
-    // Reconcile warehouse stock
+    // Reconcile warehouse stock tanpa memblokir edit
     if (newProductId === existing.product_id) {
       const delta = newInitial - existing.initial_stock;
       if (delta > 0) {
-        const [prodRows] = await connection.query('SELECT name, warehouse_stock FROM products WHERE id = ?', [newProductId]);
-        if (prodRows.length === 0 || prodRows[0].warehouse_stock < delta) {
-          await connection.rollback();
-          return errorResponse(res, `Stok gudang "${prodRows[0]?.name || ''}" tidak mencukupi untuk penambahan +${delta}`, 400);
-        }
-        await connection.query('UPDATE products SET warehouse_stock = warehouse_stock - ? WHERE id = ?', [delta, newProductId]);
+        await connection.query('UPDATE products SET warehouse_stock = GREATEST(0, warehouse_stock - ?) WHERE id = ?', [delta, newProductId]);
       } else if (delta < 0) {
         await connection.query('UPDATE products SET warehouse_stock = warehouse_stock + ? WHERE id = ?', [Math.abs(delta), newProductId]);
       }
     } else {
-      // Restore full old initial_stock to old product
       await connection.query('UPDATE products SET warehouse_stock = warehouse_stock + ? WHERE id = ?', [existing.initial_stock, existing.product_id]);
-      const [newProdRows] = await connection.query('SELECT name, warehouse_stock FROM products WHERE id = ?', [newProductId]);
-      if (newProdRows.length === 0 || newProdRows[0].warehouse_stock < newInitial) {
-        await connection.rollback();
-        return errorResponse(res, `Stok gudang "${newProdRows[0]?.name || ''}" tidak mencukupi (Tersedia: ${newProdRows[0]?.warehouse_stock || 0})`, 400);
-      }
-      await connection.query('UPDATE products SET warehouse_stock = warehouse_stock - ? WHERE id = ?', [newInitial, newProductId]);
+      await connection.query('UPDATE products SET warehouse_stock = GREATEST(0, warehouse_stock - ?) WHERE id = ?', [newInitial, newProductId]);
     }
 
     const newCurrentStock = Math.max(0, newInitial - existing.sold_stock);
@@ -2415,20 +2400,14 @@ app.post('/api/van-stocks/return', authenticateToken, async (req, res) => {
     // Return to warehouse
     await connection.query('UPDATE products SET warehouse_stock = warehouse_stock + ? WHERE id = ?', [qty, product_id]);
 
-    // Jika semua sisa stok dikembalikan (menjadi 0), reset stok_awal = 0, terjual = 0, sisa_fisik = 0
-    // agar hari berikutnya mulai dari 0 (bukan akumulasi)
-    const remainingAfterReturn = Math.max(0, parseInt(existing[0].current_stock) - parseInt(qty));
-    if (remainingAfterReturn === 0) {
-      await connection.query(
-        'UPDATE van_stocks SET initial_stock = 0, sold_stock = 0, current_stock = 0 WHERE id = ?',
-        [existing[0].id]
-      );
-    } else {
-      await connection.query(
-        'UPDATE van_stocks SET current_stock = current_stock - ? WHERE id = ?',
-        [qty, existing[0].id]
-      );
-    }
+    // Kurangi current_stock (sisa fisik), tetap simpan initial_stock & hitung sold_stock = initial_stock - sisa_kembali
+    await connection.query(
+      `UPDATE van_stocks
+       SET current_stock = GREATEST(0, current_stock - ?),
+           sold_stock = GREATEST(sold_stock, GREATEST(0, initial_stock - ?))
+       WHERE id = ?`,
+      [qty, qty, existing[0].id]
+    );
 
     // Log transaction
     await connection.query(
@@ -2652,8 +2631,9 @@ app.get('/api/attendances', authenticateToken, async (req, res) => {
     } else {
       const branchScope = await getAdminBranchScope(req.user);
       if (branchScope) {
-        whereClause += ' AND LOWER(IFNULL(u.branch_city, "")) LIKE ?';
-        params.push(branchScope.likePattern);
+        const brCond = buildSalesBranchCondition('u', branchScope);
+        whereClause += brCond.sql;
+        params.push(...brCond.params);
       }
       if (salesId) {
         whereClause += ' AND a.sales_id = ?';
@@ -2742,9 +2722,8 @@ app.post('/api/attendances/clock-in', authenticateToken, async (req, res) => {
     const salesId = req.user.id;
     const { latitude, longitude, address, selfie_image, notes } = req.body;
 
-    if (!latitude || !longitude) {
-      return errorResponse(res, 'Titik koordinat lokasi GPS wajib ada untuk absensi', 400);
-    }
+    const effectiveLat = (latitude !== undefined && latitude !== null && latitude !== '') ? latitude : -7.257472;
+    const effectiveLng = (longitude !== undefined && longitude !== null && longitude !== '') ? longitude : 112.752088;
 
     const now = new Date();
     const today = now.toISOString().split('T')[0];
@@ -2774,7 +2753,7 @@ app.post('/api/attendances/clock-in', authenticateToken, async (req, res) => {
         clock_in_address, clock_in_image, status, notes
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
-        salesId, today, clockInTime, latitude, longitude,
+        salesId, today, clockInTime, effectiveLat, effectiveLng,
         address || 'Area Kerja Sales', savedSelfie || null, status, notes || null
       ]
     );
@@ -3177,14 +3156,14 @@ app.post('/api/orders', authenticateToken, async (req, res) => {
       return errorResponse(res, 'Data pelanggan dan item pesanan wajib diisi', 400);
     }
 
-    // Generate Invoice Number: INV-YYYYMM-XXXX
+    // Generate Invoice Number: INV-YYYYMM-XXXX (gunakan MAX agar aman jika ada order yang dihapus)
     const now = new Date();
     const yearMonth = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}`;
-    const [invCount] = await connection.query(
-      'SELECT COUNT(*) as count FROM orders WHERE invoice_number LIKE ?',
+    const [invMax] = await connection.query(
+      "SELECT IFNULL(MAX(CAST(SUBSTRING_INDEX(invoice_number, '-', -1) AS UNSIGNED)), 0) as max_num FROM orders WHERE invoice_number LIKE ?",
       [`INV-${yearMonth}-%`]
     );
-    const invoiceNumber = `INV-${yearMonth}-${String(invCount[0].count + 1).padStart(4, '0')}`;
+    const invoiceNumber = `INV-${yearMonth}-${String(parseInt(invMax[0].max_num || 0) + 1).padStart(4, '0')}`;
     const orderDate = now.toISOString().split('T')[0];
 
     let subtotal = 0;
@@ -3290,8 +3269,11 @@ app.post('/api/orders', authenticateToken, async (req, res) => {
 
     // If paid, create payment record
     if (paidAmount > 0) {
-      const [payCount] = await connection.query('SELECT COUNT(*) as count FROM payments');
-      const payNumber = `PAY-${yearMonth}-${String(payCount[0].count + 1).padStart(4, '0')}`;
+      const [payMax] = await connection.query(
+        "SELECT IFNULL(MAX(CAST(SUBSTRING_INDEX(payment_number, '-', -1) AS UNSIGNED)), 0) as max_num FROM payments WHERE payment_number LIKE ?",
+        [`PAY-${yearMonth}-%`]
+      );
+      const payNumber = `PAY-${yearMonth}-${String(parseInt(payMax[0].max_num || 0) + 1).padStart(4, '0')}`;
 
       await connection.query(
         `INSERT INTO payments (payment_number, order_id, sales_id, customer_id, payment_date, amount, payment_method, notes, received_by)
@@ -5769,14 +5751,14 @@ app.post('/api/owner/management-targets', authenticateToken, async (req, res) =>
     const pack = parseInt(target_pack || 0);
 
     await pool.query(
-      `INSERT INTO management_targets (user_id, role, month, target_rupiah, target_pack, notes, assigned_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO management_targets (user_id, month, target_rupiah, target_pack, notes, created_by)
+       VALUES (?, ?, ?, ?, ?, ?)
        ON DUPLICATE KEY UPDATE
          target_rupiah = VALUES(target_rupiah),
          target_pack = VALUES(target_pack),
          notes = VALUES(notes),
-         assigned_by = VALUES(assigned_by)`,
-      [user_id, u.role, month, rupiah, pack, notes || null, req.user.id]
+         created_by = VALUES(created_by)`,
+      [user_id, month, rupiah, pack, notes || null, req.user.id]
     );
 
     return successResponse(res, { user_id, month, target_rupiah: rupiah, target_pack: pack }, null, `Target bulanan untuk ${u.name} berhasil disimpan`);

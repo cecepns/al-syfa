@@ -70,8 +70,11 @@ export default function LiveTracking() {
       const res = await request.get(API_ENDPOINTS.TRACKING.SALES_LOCATIONS);
       const data = res.data || [];
       setSalesLocations(data);
-      if (data.length > 0 && !selectedSales) {
-        setSelectedSales(data[0]);
+      if (data.length > 0) {
+        setSelectedSales((prev) => {
+          if (!prev) return data[0];
+          return data.find((item) => item.sales_id === prev.sales_id) || prev;
+        });
       }
       renderSalesMarkers(data);
     } catch (err) {
